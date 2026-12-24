@@ -3,6 +3,7 @@
 namespace bloodymirror
 
 fn uninstall_key() -> str needs { Win, std.Unsafe } { named("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\$FILE") }
+const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001
 const WM_CLOSE: u32 = 0x0010
 
 fn install_dir() -> str needs { Win, std.Unsafe } { "${env_text("LOCALAPPDATA")}\\Programs\\$FILE\\" }
@@ -46,7 +47,7 @@ fn reg_text(name: str, text: str) needs { Win, std.Unsafe } {
 }
 
 /// Installs or updates. Returns what went wrong, or "".
-fn install(startup: bool) -> str needs { std.sys.Fs, Win, std.Unsafe } {
+fn install() -> str needs { std.sys.Fs, Win, std.Unsafe } {
     let dir = install_dir()
     let exe = installed_exe()
     let made = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
@@ -69,7 +70,8 @@ fn install(startup: bool) -> str needs { std.sys.Fs, Win, std.Unsafe } {
     poke32(one, 1)
     let _ = Win.reg_set(CURRENT_USER, wide(0, uninstall_key()), wide(1, "NoModify"), 4, one, 4)
     let _ = Win.reg_set(CURRENT_USER, wide(0, uninstall_key()), wide(1, "NoRepair"), 4, one, 4)
-    if !set_start_with_windows(exe, startup) { return "Installed, but Windows didn't allow the startup setting." }
+    // Early versions could start with Windows. This one never does, so take that entry away.
+    let _ = Win.reg_delete(CURRENT_USER, wide(0, "Software\\Microsoft\\Windows\\CurrentVersion\\Run"), wide(1, named(NAME)))
     if Win.shortcut(wide(0, shortcut_path()), wide(1, exe), wide(2, TAGLINE)) == 0 {
         return "Installed, but Windows didn't allow the Start menu entry."
     }
@@ -81,7 +83,6 @@ pub fn run_uninstall() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
     if !std.text.eq_ignore_ascii_case(exe_dir(), dir) { complain("This copy of $NAME isn't installed."); return 1 }
     if Win.message_box(0, wide(1, "Remove $NAME and its settings?"), wide(2, named(NAME)), 0x24) != 6 { return 0 }
     stop_running()
-    let _ = set_start_with_windows(installed_exe(), false)
     let _ = Win.reg_delete_tree(CURRENT_USER, wide(0, uninstall_key()))
     let _ = std.sys.Fs.remove(shortcut_path()) ?? ()
     for f in own_files() { let _ = std.sys.Fs.remove("$dir$f") ?? () }
@@ -92,8 +93,8 @@ pub fn run_uninstall() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
     0
 }
 
-struct Setup { startup: bool = true, update: bool = false, problem: str = "", logo_w: u64 = 0, logo_h: u64 = 0, logo: ui.ImageId = ui.ImageId.none(), done: bool = false }
-enum Step { Go, Startup }
+struct Setup { update: bool = false, problem: str = "", logo_w: u64 = 0, logo_h: u64 = 0, logo: ui.ImageId = ui.ImageId.none(), done: bool = false }
+enum Step { Go }
 
 /// The picture build.ps1 puts inside the program: its width and height, then its pixels.
 pub struct Logo { w: u64 = 0, h: u64 = 0, pixels: Vec<u8> = [] }
@@ -128,11 +129,6 @@ fn draw_setup(s: Setup, mut v: ui.View<Step>) {
             else if s.update { "$NAME is already installed. Your settings are kept." }
             else { TAGLINE }
         v.text("line", line, v.style(words(13.0, ui.FACE_REGULAR, MUTED_RGB)))
-        if BACKGROUND {
-            v.col("startup", ui.Box { w: .Fixed(216.0) }) { mut v =>
-                ui.kit.switch_compact(mut v, "switch", "Start with Windows", s.startup, .Startup, .Dark)
-            }
-        }
         v.button_styled("go", if s.update { "Update" } else { "Install" }, v.style(pill(true)), .Go)
     }
 }
@@ -140,7 +136,7 @@ fn draw_setup(s: Setup, mut v: ui.View<Step>) {
 /// `--install-now`: finishes an update you already agreed to.
 pub fn run_install_now() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
     let exe = installed_exe()
-    let problem = install(starts_with_windows(exe))
+    let problem = install()
     if !problem.is_empty() { complain(problem); return 1 }
     let _ = Win.shell_open(0, 0, wide(0, exe), 0, 0, 1)
     0
@@ -149,8 +145,7 @@ pub fn run_install_now() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
 pub fn run_setup() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
     let exe = installed_exe()
     let update = std.sys.Fs.exists(exe) ?? false
-    // On for a new install; an update keeps what you chose.
-    let s = Setup { update, startup: BACKGROUND && (!update || starts_with_windows(exe)) }
+    let s = Setup { update }
     let title = named("Install $NAME")
     let r = ui.app.Runner.open<ui.app.Main, Step>()
     defer r.close()
@@ -162,8 +157,7 @@ pub fn run_setup() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
             { _s, mut sh => sh.window(ui.app.MAIN, title, 420.0, 420.0) },
             { _id, s, mut v => draw_setup(s, mut v) },
             { mut s, move msg, mut _cmds => match move msg {
-                .Startup => { s.startup = !s.startup }
-                .Go => { s.problem = install(s.startup); s.done = s.problem.is_empty() }
+                .Go => { s.problem = install(); s.done = s.problem.is_empty() }
             } },
         )
         if going && !loaded {

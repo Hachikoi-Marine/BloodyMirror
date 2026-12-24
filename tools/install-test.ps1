@@ -43,11 +43,11 @@ try {
   $p=Launch "$Out\setup\$file-Setup.exe"; $h=[T]::Wait('BloodUiWindowClass',"Install $name Test"); Start-Sleep -Milliseconds 900
   & "$PSScriptRoot\shot.ps1" -ProcId $p.Id -Out "$Out\install"
   Check 'the window has an icon' ([T]::GetClassLongPtr($h,-14) -ne [IntPtr]::Zero)
-  [T]::Click($h,210,$(if($tray){378}else{316}))
+  [T]::Click($h,210,316)
   $w=[T]::Wait('BloodUiWindowClass',"$name Test"); Start-Sleep -Milliseconds 900
   $q=Ours | Where-Object MainWindowHandle -eq $w; & "$PSScriptRoot\shot.ps1" -ProcId $q.Id -Out "$Out\app"
   Check 'installs, then opens the settings' ($p.HasExited -and $q.Path -eq $app)
-  Check 'starts with Windows by default, if it runs in the background' ($(if($tray){ (Startup) -eq "`"$app`" --engine" }else{ -not (Startup) }))
+  Check 'never starts with Windows' (-not (Startup))
   Check 'Start menu entry points to it' ((New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath -eq $app)
   Check 'listed under installed apps' ((Get-ItemProperty "$cv\Uninstall\$file Test").UninstallString -eq "`"$app`" --uninstall")
   Check 'the publisher is shown' ((Get-ItemProperty "$cv\Uninstall\$file Test").Publisher -eq (About PUBLISHER) -and (Get-Item $app).VersionInfo.CompanyName -eq (About PUBLISHER))
@@ -56,14 +56,14 @@ try {
 
   # With these settings the sharing copy runs too, so there is one more from here on.
   $copies++
-  # Update while it is running, with the startup switch turned off beforehand.
-  if($tray){ Remove-ItemProperty "$cv\Run" "$name Test" }
+  # Update while it is running. Early versions left a startup entry; put one there to see it go.
+  Set-ItemProperty "$cv\Run" "$name Test" "`"$app`" --engine"
     $p=Launch "$Out\setup\$file-Setup.exe"; $h=[T]::Wait('BloodUiWindowClass',"Install $name Test"); Start-Sleep -Milliseconds 900
   & "$PSScriptRoot\shot.ps1" -ProcId $p.Id -Out "$Out\update"
-  $before=@(Ours).Id; [T]::Click($h,210,$(if($tray){378}else{316}))
+  $before=@(Ours).Id; [T]::Click($h,210,316)
   Check 'updating replaces the running copy' (Until { $p.HasExited -and @(Ours | Where-Object Id -notin $before).Count -eq $copies })
   Check 'updating keeps your settings' ((Get-Content $set -Raw | ConvertFrom-Json).name -eq 'mine')
-  Check 'updating keeps startup off' (-not (Startup))
+  Check 'updating removes an old startup entry' (-not (Startup))
 
   # A newer release appears.
   function Found { $m=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\${file}Block Test"); $v=$m.CreateViewAccessor(0,4096,'Read'); $n=$v.ReadUInt32(16); $v.Dispose(); $m.Dispose(); $n }
@@ -80,7 +80,7 @@ try {
   # The offer opens for one release, then a newer one comes out: Update must install the newer one.
   Release '99.1.2' ('0'*64); $o=OpenOffer; Release '99.1.3' $hash; [T]::Click($o,250,374)
   Check 'Update installs the newest one and reopens it' (Until { $now=@(Ours).Id; @($now | Where-Object { $_ -in $before }).Count -eq 0 -and $now.Count -eq $copies -and [T]::FindWindow('BloodUiWindowClass',"$name Test") -ne [IntPtr]::Zero })
-  Check 'your settings and startup choice are kept' ((Get-Content $set -Raw | ConvertFrom-Json).name -eq 'mine' -and -not (Startup))
+  Check 'your settings are kept' ((Get-Content $set -Raw | ConvertFrom-Json).name -eq 'mine' -and -not (Startup))
 
   $p=Launch $app '--uninstall'; $d=[T]::Wait('#32770',"$name Test"); [void][T]::PostMessage($d,0x111,[IntPtr]6,[IntPtr]::Zero); Start-Sleep -Milliseconds 700
   $d=[T]::Wait('#32770',"$name Test"); [void][T]::PostMessage($d,0x111,[IntPtr]2,[IntPtr]::Zero); [void](Until { $p.HasExited })

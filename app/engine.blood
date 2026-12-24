@@ -132,7 +132,7 @@ pub fn run_engine() -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe } {
     let _ = Win.peek(mut m, 0, 0, 0, 0)
     let settings = load_settings() ?? Settings {}
     wr(SHARED, W_WORKER, Win.thread_id())
-    // Look for a new version once Windows has settled after sign-in, then every hour.
+    // Look for a new version a minute after starting, then every hour.
     let testing = env_text("BLOODYMIRROR_TEST")
     let check = if is_installed() { Win.set_timer(0, 0, if testing.is_empty() { 60000 } else { 1500 }, 0) } else { 0u64 }
     let parts = Win.set_timer(0, 0, 2000, 0)

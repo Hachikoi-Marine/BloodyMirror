@@ -51,7 +51,6 @@ pub extern service Win {
     fn destroy_menu(menu: u64) -> i32 = "DestroyMenu"
     fn shell_open(hwnd: u64, verb: u64, file: u64, args: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
     fn reg_set(root: u64, key: u64, name: u64, kind: u32, data: u64, bytes: u32) -> i32 = "RegSetKeyValueW"
-    fn reg_get(root: u64, key: u64, name: u64, flags: u32, kind: u64, data: u64, bytes: u64) -> i32 = "RegGetValueW"
     fn reg_delete(root: u64, key: u64, name: u64) -> i32 = "RegDeleteKeyValueW"
     fn reg_delete_tree(root: u64, key: u64) -> i32 = "RegDeleteTreeW"
     fn post(hwnd: u64, msg: u32, w: u64, l: u64) -> i32 = "PostMessageW"

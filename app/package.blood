@@ -54,7 +54,6 @@ Package {
             "recvfrom",
             "RegDeleteKeyValueW",
             "RegDeleteTreeW",
-            "RegGetValueW",
             "RegisterClassExW",
             "RegSetKeyValueW",
             "ReleaseCapture",

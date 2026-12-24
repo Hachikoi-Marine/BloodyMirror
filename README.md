@@ -1,8 +1,10 @@
+<img src="art/logo.png" width="480" alt="BloodyMirror">
+
 # BloodyMirror
 
 See and control your other PC, or this one from a browser. Written in [Blood](https://blood-lang.org).
 
-Install `BloodyMirror-Setup.exe` on both PCs, then:
+Download `BloodyMirror-Setup.exe` from the [latest release](https://github.com/Hachikoi-Marine/BloodyMirror/releases/latest) and install it on both PCs (Windows 10 or 11, 64-bit). Then:
 
 1. **On the PC you control from:** choose **This is my main PC**, enter a name, click **Make one** for a password (or type your own) and click **Turn on**. If Windows asks about network access, allow private networks.
 2. **On the other PC:** choose **Join my main PC**, enter the same name and password and click **Connect**.
@@ -19,6 +21,8 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 - In the native window, Alt+Tab and the Windows key stay on your own PC. In a browser they reach the other PC only in full screen, in Chrome or Edge, on `http://localhost` or an `https` address.
 - One viewer per PC. A second one takes over from the first.
 - No sound, clipboard or file transfer.
+- It never starts with Windows. After a restart, open BloodyMirror on that PC before you can reach it.
+- **Updates:** BloodyMirror asks GitHub for the newest release every hour and when you open its window. Nothing is installed until you click **Update**. Keep both PCs on the same version.
 
 ## Security
 
@@ -48,7 +52,7 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 | `app/view.blood` | the window that shows the other PC |
 | `web/index.html` | the web app; its crypto has to match `app/secure.blood` |
 | `app/engine.blood` | the background copy and tray icon; starts the hub and sharing copies |
-| `app/install.blood`, `app/startup.blood`, `app/shortcut.c` | installing, removing, starting with Windows |
+| `app/install.blood`, `app/shortcut.c` | installing, removing |
 | `app/update.blood`, `app/download.c` | finding and installing new releases |
 | `pkg/` | Blood's own UI library, v0.0.22 (MIT), with one line changed in `pkg/ui/win/shell_win.c` to show the icon |
 
@@ -57,6 +61,6 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 1. Raise `VERSION` in `app/about.blood`, then build and test.
 2. Publish a GitHub release tagged like `v0.1.0`, with `BloodyMirror-Setup.exe` attached under exactly that name.
 
-## Third-party parts
+## License
 
-See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Source-available under the [MIT + No Capture License (MITNC-1.1)](LICENSE). The Blood parts keep their own MIT license; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

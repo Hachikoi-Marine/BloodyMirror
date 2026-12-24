@@ -2,13 +2,13 @@
 namespace bloodymirror
 
 pub struct State {
-    settings: Settings, startup: bool = false, update: u32 = 0, problem: str = ""
+    settings: Settings, update: u32 = 0, problem: str = ""
     password: str = "", edited: bool = false
     /// What the background copies report.
     hub: u32 = 0, share: str = "", watcher: str = "", devices: Vec<Listed> = [], lan: str = "", saved_name: str = ""
 }
 
-pub enum Msg { Main, Join, Name(str), Password(str), Address(str), Make, Go, Stop, ShareThis, Web, Open(u32), Startup, Update }
+pub enum Msg { Main, Join, Name(str), Password(str), Address(str), Make, Go, Stop, ShareThis, Web, Open(u32), Update }
 
 const PAPER_RGB: u32 = 0x0F0F11
 const CARD_RGB: u32 = 0x18181B
@@ -122,12 +122,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             else if s.settings.on { v.text("status", if s.share.is_empty() { "Starting..." } else { s.share.clone() }, muted) }
         }
         if !s.watcher.is_empty() { v.text("watched", "Your screen is being watched by ${s.watcher}.", v.style(words(13.0, ui.FACE_MEDIUM, 0xFF8589))) }
-        v.space()
-        if BACKGROUND {
-            v.col("startup", ui.Box { w: .Fixed(216.0) }) { mut v =>
-                ui.kit.switch_compact(mut v, "switch", "Start with Windows", s.startup, .Startup, .Dark)
-            }
-        }
     }
 }
 
@@ -188,11 +182,6 @@ fn on(mut s: State, move msg: Msg) needs { std.sys.Fs, Win, std.Unsafe, std.sys.
         .ShareThis => { s.settings.share_this = !s.settings.share_this; if !s.edited { apply(mut s) } else { s.problem = "Press the button above to save this too." } }
         .Web => { let _ = Win.shell_open(0, 0, wide(0, "http://127.0.0.1:${s.settings.port}/"), 0, 0, 1) }
         .Open(id) => run_self("--view-$id")
-        .Startup => {
-            let ok = set_start_with_windows(exe_path(), !s.startup)
-            s.startup = starts_with_windows(exe_path())
-            s.problem = if ok { "" } else { "Windows didn't allow that change." }
-        }
         .Update => run_self("--update")
     }
 }
@@ -205,7 +194,7 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe, st
         return 1
     }
     let saved_name = settings.name.clone()
-    let s = State { settings: move settings, saved_name: move saved_name, lan: ip_text(Win.lan_address()), startup: starts_with_windows(exe_path()) }
+    let s = State { settings: move settings, saved_name: move saved_name, lan: ip_text(Win.lan_address()) }
     if BACKGROUND && !ensure_engine() { s.problem = "The background part didn't start. Open $NAME again to retry." }
     let seen: u32 = std.u32.MAX
     wr(SHARED, W_UI, Win.thread_id())
