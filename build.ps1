@@ -32,10 +32,15 @@ try {
     $q = { param($s) $s.Replace('\', '\\').Replace('"', '""') }
     $n = $version.Replace('.', ',') + ',0'; $name = & $q (About NAME); $by = & $q (About PUBLISHER)
     $rc = Join-Path ([IO.Path]::GetTempPath()) "$file-$PID"
+    # The web app carries its pictures inside the page.
+    $b64 = { param($f) [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path $f).Path)) }
+    $small = if (Test-Path art\icon-small-source.png) { 'art\icon-small-source.png' } else { 'art\icon.png' }
+    $page = (Get-Content web\index.html -Raw).Replace('{{ICON}}', (& $b64 $small)).Replace('{{LOGO}}', (& $b64 art\logo.png))
+    [IO.File]::WriteAllText("$rc.html", $page)
     @"
 1 ICON "$((Resolve-Path art\icon.ico).Path.Replace('\', '\\'))"
 2 RCDATA "$((Resolve-Path art\logo.rgba).Path.Replace('\', '\\'))"
-3 RCDATA "$((Resolve-Path web\index.html).Path.Replace('\', '\\'))"
+3 RCDATA "$("$rc.html".Replace('\', '\\'))"
 1 VERSIONINFO
 FILEVERSION $n
 PRODUCTVERSION $n
@@ -52,6 +57,6 @@ PRODUCTVERSION $n
 "@ | Set-Content "$rc.rc" -Encoding utf8
     llvm-rc /C 65001 /FO "$rc.res" "$rc.rc"; if ($LASTEXITCODE) { throw 'resources failed' }
     & tools\add-resources.ps1 -Exe $out -Res "$rc.res"
-    Remove-Item "$rc.rc", "$rc.res"
+    Remove-Item "$rc.rc", "$rc.res", "$rc.html"
     "Built $out $version ($([math]::Round((Get-Item $out).Length / 1MB, 1)) MB)"
 } finally { Pop-Location }

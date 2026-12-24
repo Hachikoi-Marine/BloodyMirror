@@ -1,5 +1,6 @@
 # Makes art/icon.ico, art/icon.png, art/logo.rgba and art/logo.png.
 #   art/icon-source.(png|jpg)  the symbol alone: title bar, taskbar, tray and program file
+#   art/icon-small-source.(png|jpg)  optional: a simpler symbol for sizes up to 48
 #   art/logo-source.(png|jpg)  symbol and name together: installer and update windows
 # A picture with a transparent background is used as it is. On a dark, even background the background
 # is removed; raise -Dark if some of it is left, lower it if the edge of the symbol gets eaten.
@@ -50,7 +51,9 @@ function StandIn([bool]$withName){
 $src=Source 'icon'; $made=!$src; if($made){ $src=StandIn $false }
 $p=[Pic]::Load($src); if(!$p.Clear()){ $p.CutOut($Dark,$Seam) }; $b=$p.Box(0)
 $side=[math]::Max($b.Height,$b.Width)*1.02; $l=$b.X+$b.Width/2-$side/2; $t=$b.Y+$b.Height/2-$side/2
-[Pic]::Ico("$art\icon.ico",[Pic[]]@(16,20,24,32,40,48,64,128,256 | ForEach-Object { $p.Scale($l,$t,$side,$side,$_,$_) }))
+$tiny=Source 'icon-small'; if($tiny){ $z=[Pic]::Load($tiny); if(!$z.Clear()){ $z.CutOut($Dark,$Seam) }; $zb=$z.Box(0); $zs=[math]::Max($zb.Height,$zb.Width)*1.02; $zl=$zb.X+$zb.Width/2-$zs/2; $zt=$zb.Y+$zb.Height/2-$zs/2 }
+function At($n){ if($tiny -and $n -le 48){ $z.Scale($zl,$zt,$zs,$zs,$n,$n) }else{ $p.Scale($l,$t,$side,$side,$n,$n) } }
+[Pic]::Ico("$art\icon.ico",[Pic[]]@(16,20,24,32,40,48,64,128,256 | ForEach-Object { At $_ }))
 [IO.File]::WriteAllBytes("$art\icon.png",$p.Scale($l,$t,$side,$side,512,512).Png())
 $src2=Source 'logo'; if(!$src2){ $src2=if($made){ StandIn $true }else{ $src } }
 $q=[Pic]::Load($src2); if(!$q.Clear()){ $q.Lift($LiftFrom,$LiftTo) }; $b=$q.Box(120)
@@ -59,5 +62,5 @@ $k=[math]::Min(480/$b.Width,428/$b.Height); $w=[int][math]::Round($b.Width*$k); 
 "$(if($made){'drew a stand-in icon'}else{'icon from '+(Split-Path $src -Leaf)}), logo $w x $h"
 # Every size on light and dark, to look at before shipping.
 $c=New-Object Drawing.Bitmap 760,330; $g=[Drawing.Graphics]::FromImage($c); $g.Clear([Drawing.Color]::FromArgb(243,243,243)); $g.FillRectangle([Drawing.Brushes]::Black,0,165,760,165)
-foreach($y in 5,170){ $x=5; foreach($n in 16,20,24,32,48,64,128){ $m=[IO.MemoryStream]::new($p.Scale($l,$t,$side,$side,$n,$n).Png()); $im=[Drawing.Image]::FromStream($m); $g.DrawImage($im,$x,$y,$n,$n); $x+=$n+16 } }
+foreach($y in 5,170){ $x=5; foreach($n in 16,20,24,32,48,64,128){ $m=[IO.MemoryStream]::new((At $n).Png()); $im=[Drawing.Image]::FromStream($m); $g.DrawImage($im,$x,$y,$n,$n); $x+=$n+16 } }
 $sheet=Join-Path ([IO.Path]::GetTempPath()) 'bloodymirror-icon-sheet.png'; $c.Save($sheet); "look at $sheet"

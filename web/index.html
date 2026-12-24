@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>BloodyMirror</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='2' width='14' height='10' rx='2' fill='%23e5484d'/><rect x='5' y='13' width='6' height='1.5' fill='%23e5484d'/></svg>">
+<link rel="icon" href="data:image/png;base64,{{ICON}}">
 <style>
 :root { color-scheme: dark; --paper: #0f0f11; --card: #18181b; --line: #2a2a2f; --ink: #f4f4f5; --muted: #a1a1aa; --accent: #e5484d; --bad: #ff8589 }
 * { box-sizing: border-box }
@@ -13,6 +13,7 @@ body { background: var(--paper); color: var(--ink); font: 15px/1.45 "Segoe UI", 
 [hidden] { display: none !important }
 main { max-width: 420px; margin: 0 auto; padding: max(12vh, 32px) 20px 32px; display: grid; gap: 14px }
 h1 { font-size: 22px; font-weight: 600; margin: 0 }
+h1 img { display: block; width: 100% }
 p { margin: 0; color: var(--muted) }
 form, #list { display: grid; gap: 12px }
 label { display: grid; gap: 6px; color: var(--muted); font-size: 13px }
@@ -40,7 +41,7 @@ canvas { position: absolute; touch-action: none; cursor: none; user-select: none
 </head>
 <body>
 <main id="login">
-  <h1>BloodyMirror</h1>
+  <h1><img src="data:image/png;base64,{{LOGO}}" alt="BloodyMirror"></h1>
   <p>Use the name and password set on the main PC.</p>
   <form id="form">
     <label>Name<input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32"></label>
