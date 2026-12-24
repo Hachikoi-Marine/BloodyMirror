@@ -76,6 +76,7 @@ pub extern service Win {
     fn dial(host: u64, port: u32, ms: i32) -> u64 = "bloodymirror_dial"
     fn find_main(tag: [u8], port: u32, ms: i32) -> u32 = "bloodymirror_find"
     fn lan_address() -> u32 = "bloodymirror_lan"
+    fn firewall(exe: u64) -> i32 = "bloodymirror_firewall"
     fn dpi() = "bloodymirror_dpi"
     fn screens(out: u64, cap: i32) -> i32 = "bloodymirror_screens"
     fn grab(x: i32, y: i32, w: i32, h: i32, quality: i32, whole: i32, out: u64, cap: i32) -> i32 = "bloodymirror_grab"

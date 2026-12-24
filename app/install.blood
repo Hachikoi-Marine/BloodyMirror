@@ -83,6 +83,10 @@ pub fn run_uninstall() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
     if !std.text.eq_ignore_ascii_case(exe_dir(), dir) { complain("This copy of $NAME isn't installed."); return 1 }
     if Win.message_box(0, wide(1, "Remove $NAME and its settings?"), wide(2, named(NAME)), 0x24) != 6 { return 0 }
     stop_running()
+    // The firewall rule, if there is one, needs an administrator to take away.
+    if Win.firewall(wide(0, installed_exe())) == 0 {
+        let _ = Win.shell_open(0, wide(1, "runas"), wide(2, "${env_text("SystemRoot")}\\System32\\netsh.exe"), wide(3, "advfirewall firewall delete rule name=all dir=in program=\"${installed_exe()}\""), 0, 0)
+    }
     let _ = Win.reg_delete_tree(CURRENT_USER, wide(0, uninstall_key()))
     let _ = std.sys.Fs.remove(shortcut_path()) ?? ()
     for f in own_files() { let _ = std.sys.Fs.remove("$dir$f") ?? () }

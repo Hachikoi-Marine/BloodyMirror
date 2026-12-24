@@ -2,7 +2,7 @@
 /// this is the only place to change the version.
 namespace bloodymirror
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 pub const NAME: str = "BloodyMirror"
 /// The program is FILE.exe, installed in a folder called FILE. Letters, digits and - only.
 pub const FILE: str = "BloodyMirror"

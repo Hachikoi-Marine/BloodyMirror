@@ -6,9 +6,11 @@ pub struct State {
     password: str = "", edited: bool = false
     /// What the background copies report.
     hub: u32 = 0, share: str = "", watcher: str = "", devices: Vec<Listed> = [], lan: str = "", saved_name: str = ""
+    /// Not 0 when Windows Firewall keeps other devices out. See firewall.c.
+    wall: i32 = 0
 }
 
-pub enum Msg { Main, Join, Name(str), Password(str), Address(str), Make, Go, Stop, ShareThis, Web, Open(u32), Update }
+pub enum Msg { Main, Join, Name(str), Password(str), Address(str), Make, Go, Stop, ShareThis, Web, Open(u32), LetIn, Update }
 
 const PAPER_RGB: u32 = 0x0F0F11
 const CARD_RGB: u32 = 0x18181B
@@ -65,6 +67,13 @@ fn draw_main(s: State, mut v: ui.View<Msg>) {
         v.text("hub", hub_line(s), muted)
         v.space()
         if s.settings.on && s.hub == 1 { v.button_styled("browser", "Open web app", v.style(pill(false)), .Web) }
+    }
+    if s.settings.on && s.wall != 0 {
+        v.row("wall", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.text("blocked", if s.wall == 3 { "Windows Firewall is set to refuse every incoming connection, so phones and other PCs can't connect." } else { "Windows Firewall is keeping phones and other PCs out." }, v.style(wide_text(13.0, 0xFF8589)))
+            v.space()
+            if s.wall != 3 { v.button_styled("let", "Let them in", v.style(pill(true)), .LetIn) }
+        }
     }
     v.col("this", ui.Box { w: .Fixed(330.0) }) { mut v =>
         ui.kit.switch_compact(mut v, "switch", "Let this PC be seen and controlled too", s.settings.share_this, .ShareThis, .Dark)
@@ -169,6 +178,22 @@ fn turn_on(mut s: State) needs { std.sys.Fs, Win, std.Unsafe } {
 /// The key is made from the name too, so a new name needs the password again.
 fn State.edited_name(s: State) -> bool { clean_name(s.saved_name) != clean_name(s.settings.name) }
 
+/// Has Windows ask for an administrator, then lets devices on the local network reach this program.
+fn let_in() needs { Win, std.Unsafe } {
+    let exe = exe_path()
+    let system = "${env_text("SystemRoot")}\\System32\\"
+    let rule = "advfirewall firewall add rule name=\"${named(NAME)}\" dir=in action=allow program=\"$exe\" profile=any remoteip=localsubnet"
+    // A rule that keeps it out wins over one that lets it in, so that one has to go first.
+    let (file, args) = if Win.firewall(wide(0, exe)) == 2 {
+        ("${system}cmd.exe", "/c \"\"${system}netsh.exe\" advfirewall firewall delete rule name=all dir=in program=\"$exe\" & \"${system}netsh.exe\" $rule\"")
+    } else { ("${system}netsh.exe", rule) }
+    if Win.shell_open(0, wide(1, "runas"), wide(2, file), wide(3, args), 0, 0) <= 32 { return }
+    for _ in 0..25u64 {
+        if Win.firewall(wide(0, exe)) == 0 { return }
+        Win.sleep(120)
+    }
+}
+
 fn on(mut s: State, move msg: Msg) needs { std.sys.Fs, Win, std.Unsafe, std.sys.Random } {
     match move msg {
         .Main => if !s.settings.is_main() { s.settings.role = "main"; s.settings.on = false; s.problem = ""; apply(mut s) }
@@ -182,6 +207,7 @@ fn on(mut s: State, move msg: Msg) needs { std.sys.Fs, Win, std.Unsafe, std.sys.
         .ShareThis => { s.settings.share_this = !s.settings.share_this; if !s.edited { apply(mut s) } else { s.problem = "Press the button above to save this too." } }
         .Web => { let _ = Win.shell_open(0, 0, wide(0, "http://127.0.0.1:${s.settings.port}/"), 0, 0, 1) }
         .Open(id) => run_self("--view-$id")
+        .LetIn => { let_in(); s.wall = Win.firewall(wide(0, exe_path())) }
         .Update => run_self("--update")
     }
 }
@@ -194,7 +220,7 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe, st
         return 1
     }
     let saved_name = settings.name.clone()
-    let s = State { settings: move settings, saved_name: move saved_name, lan: ip_text(Win.lan_address()) }
+    let s = State { settings: move settings, saved_name: move saved_name, lan: ip_text(Win.lan_address()), wall: Win.firewall(wide(0, exe_path())) }
     if BACKGROUND && !ensure_engine() { s.problem = "The background part didn't start. Open $NAME again to retry." }
     let seen: u32 = std.u32.MAX
     wr(SHARED, W_UI, Win.thread_id())

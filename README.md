@@ -6,7 +6,7 @@ See and control your other PC, or this one from a browser. Written in [Blood](ht
 
 Download `BloodyMirror-Setup.exe` from the [latest release](https://github.com/Hachikoi-Marine/BloodyMirror/releases/latest) and install it on both PCs (Windows 10 or 11, 64-bit). Then:
 
-1. **On the PC you control from:** choose **This is my main PC**, enter a name, click **Make one** for a password (or type your own) and click **Turn on**. If Windows asks about network access, allow private networks.
+1. **On the PC you control from:** choose **This is my main PC**, enter a name, click **Make one** for a password (or type your own) and click **Turn on**. If it says that Windows Firewall is keeping other devices out, click **Let them in**.
 2. **On the other PC:** choose **Join my main PC**, enter the same name and password and click **Connect**.
 3. **Back on the main PC:** the other PC appears in the list. Click **Open**.
 
@@ -16,7 +16,7 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 
 ## Good to know
 
-- **Away from home:** the other PC has to be able to reach the main PC. Forward TCP port 47600 on the main PC's router to the main PC, then enter your public address on the other PC. A VPN between the two works without that.
+- **Away from home:** the other PC has to be able to reach the main PC. Forward TCP port 47600 on the main PC's router to the main PC, then enter your public address on the other PC. **Let them in** only opens the firewall for your local network, so for this you also have to set the BloodyMirror rule's remote address to **Any** in Windows Firewall. A VPN is safer.
 - Windows doesn't let normal programs see or click administrator windows, the lock screen or the "Do you want to allow" prompt.
 - In the native window, Alt+Tab and the Windows key stay on your own PC. In a browser they reach the other PC only in full screen, in Chrome or Edge, on `http://localhost` or an `https` address.
 - One viewer per PC. A second one takes over from the first.

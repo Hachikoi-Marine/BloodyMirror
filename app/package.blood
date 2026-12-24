@@ -1,6 +1,6 @@
 Package {
     name: "bloodymirror"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "bloodymirror.main"
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }]
     ffi: Ffi {
@@ -78,8 +78,8 @@ Package {
             "WSAStartup",
         ]
         windows: Link {
-            c_sources: ["shortcut.c", "download.c", "screen.c", "net.c"]
-            libs: ["advapi32", "user32", "gdi32", "shell32", "ole32", "uuid", "windowscodecs", "crypt32", "ws2_32"]
+            c_sources: ["shortcut.c", "download.c", "screen.c", "net.c", "firewall.c"]
+            libs: ["advapi32", "user32", "gdi32", "shell32", "ole32", "oleaut32", "uuid", "windowscodecs", "crypt32", "ws2_32"]
         }
     }
 }
