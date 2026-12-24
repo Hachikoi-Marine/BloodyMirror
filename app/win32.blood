@@ -1,5 +1,5 @@
 /// The Windows calls this program makes. Strings and structs go through a scratch block.
-namespace bloodmirror
+namespace bloodymirror
 
 @derive(Copy) @repr(C)
 pub struct Msg32 { hwnd: u64 = 0, message: u32 = 0, pad: u32 = 0, wparam: u64 = 0, lparam: u64 = 0, time: u32 = 0, x: i32 = 0, y: i32 = 0, tail: u32 = 0 }
@@ -58,8 +58,8 @@ pub extern service Win {
     fn env(name: u64, out: u64, cap: u32) -> u32 = "GetEnvironmentVariableW"
     fn copy_file(from: u64, to: u64, fail_if_there: i32) -> i32 = "CopyFileW"
     fn remove_dir(path: u64) -> i32 = "RemoveDirectoryW"
-    fn shortcut(link: u64, target: u64, about: u64) -> i32 = "bloodmirror_shortcut"
-    fn download(url: u64, file: u64) -> i32 = "bloodmirror_download"
+    fn shortcut(link: u64, target: u64, about: u64) -> i32 = "bloodymirror_shortcut"
+    fn download(url: u64, file: u64) -> i32 = "bloodymirror_download"
     fn sock_start(version: u16, data: u64) -> i32 = "WSAStartup"
     fn socket(family: i32, kind: i32, proto: i32) -> u64 = "socket"
     fn sock_bind(s: u64, addr: u64, len: i32) -> i32 = "bind"
@@ -74,22 +74,22 @@ pub extern service Win {
     fn sock_error() -> i32 = "WSAGetLastError"
     fn sock_poll(list: u64, n: u32, ms: i32) -> i32 = "WSAPoll"
     fn sock_close(s: u64) -> i32 = "closesocket"
-    fn dial(host: u64, port: u32, ms: i32) -> u64 = "bloodmirror_dial"
-    fn find_main(tag: [u8], port: u32, ms: i32) -> u32 = "bloodmirror_find"
-    fn lan_address() -> u32 = "bloodmirror_lan"
-    fn dpi() = "bloodmirror_dpi"
-    fn screens(out: u64, cap: i32) -> i32 = "bloodmirror_screens"
-    fn grab(x: i32, y: i32, w: i32, h: i32, quality: i32, whole: i32, out: u64, cap: i32) -> i32 = "bloodmirror_grab"
-    fn key(scan: i32, down: i32) = "bloodmirror_key"
-    fn type_text(text: u64, units: i32) = "bloodmirror_type"
-    fn point_at(x: i32, y: i32) = "bloodmirror_move"
-    fn button(b: i32, down: i32) = "bloodmirror_button"
-    fn wheel(dy: i32, dx: i32) = "bloodmirror_wheel"
-    fn let_go() = "bloodmirror_let_go"
-    fn show(bytes: [u8]) -> i32 = "bloodmirror_show"
-    fn paint(hwnd: u64) = "bloodmirror_paint"
-    fn point(hwnd: u64, x: i32, y: i32) -> i64 = "bloodmirror_point"
-    fn protect(bytes: [u8], out: u64, cap: i32, open: i32) -> i32 = "bloodmirror_protect"
+    fn dial(host: u64, port: u32, ms: i32) -> u64 = "bloodymirror_dial"
+    fn find_main(tag: [u8], port: u32, ms: i32) -> u32 = "bloodymirror_find"
+    fn lan_address() -> u32 = "bloodymirror_lan"
+    fn dpi() = "bloodymirror_dpi"
+    fn screens(out: u64, cap: i32) -> i32 = "bloodymirror_screens"
+    fn grab(x: i32, y: i32, w: i32, h: i32, quality: i32, whole: i32, out: u64, cap: i32) -> i32 = "bloodymirror_grab"
+    fn key(scan: i32, down: i32) = "bloodymirror_key"
+    fn type_text(text: u64, units: i32) = "bloodymirror_type"
+    fn point_at(x: i32, y: i32) = "bloodymirror_move"
+    fn button(b: i32, down: i32) = "bloodymirror_button"
+    fn wheel(dy: i32, dx: i32) = "bloodymirror_wheel"
+    fn let_go() = "bloodymirror_let_go"
+    fn show(bytes: [u8]) -> i32 = "bloodymirror_show"
+    fn paint(hwnd: u64) = "bloodymirror_paint"
+    fn point(hwnd: u64, x: i32, y: i32) -> i64 = "bloodymirror_point"
+    fn protect(bytes: [u8], out: u64, cap: i32, open: i32) -> i32 = "bloodymirror_protect"
     fn redraw(hwnd: u64, rect: u64, erase: i32) -> i32 = "InvalidateRect"
     fn show_window(hwnd: u64, how: i32) -> i32 = "ShowWindow"
     fn set_title(hwnd: u64, text: u64) -> i32 = "SetWindowTextW"
@@ -173,7 +173,7 @@ pub fn env_text(name: str) -> str needs { Win, std.Unsafe } {
 /// The name something shared is known by in Windows. Test runs get their own, so they never touch
 /// an installed copy. Each value of the variable is a separate PC as far as the app can tell.
 pub fn named(s: str) -> str needs { Win, std.Unsafe } {
-    let run = env_text("BLOODMIRROR_TEST")
+    let run = env_text("BLOODYMIRROR_TEST")
     if run.is_empty() { s.clone() } else if run == "1" { "$s Test" } else { "$s Test $run" }
 }
 

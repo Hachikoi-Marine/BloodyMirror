@@ -1,5 +1,5 @@
 /// The login and the tunnel, checked against values made by a separate program.
-namespace bloodmirror
+namespace bloodymirror
 
 fn hex(b: [u8]) -> str { to_hex(b) }
 fn sha_of(s: str) -> [u8; 32] { std.crypto.sha256(std.bytes.of_str(s)) }
@@ -36,14 +36,14 @@ fn pair(host_password: str, guest_password: str) -> (Tunnel, Tunnel) fails { std
 
 test "the whole login matches the reference" {
     let key = password_key(" My PC ", "correct horse")
-    assert hex(key) == "bfdae9778328448b9c59396ec79198ff01a5b2d633f03aed7cb2dd7e627928da"
+    assert hex(key) == "70f02604d403d09dd6d9b60dc985157ab2a1c08461ed42ceb2856019316b6d89"
     let sevens: [u8; 32] = [7; 32]
-    assert hex(Exchange.start(key, sid_of(), sevens).public) == "a82d5cf6bbf55296ae2ef9de4e701415a635309eda307bdb3cec7544f0620e60"
+    assert hex(Exchange.start(key, sid_of(), sevens).public) == "a3e6fc6d3d617def8adf8964bb6cfff6c3151b78089b311c0937c192951b982c"
     let (h, g) = pair("correct horse", "correct horse")?
-    assert hex(g.send) == "1e6f34fe61967720974848307deb9e7eef789568fc287c0eadabd946ff1c175d"
-    assert hex(h.send) == "670a1df0dd15e036832a996c22cb675012b2448f3a975fe48467df79c8af1c2c"
-    assert hex(g.my_proof) == "56923cc50d282fe5fdcb863a78573d7b705b3cb4110e1ad9169ef56c94fd4bea"
-    assert hex(h.my_proof) == "4b6d507d7708e3fec6ffdd33bdc8af8310c985585e72d37c439d08a7d35b5e80"
+    assert hex(g.send) == "a5943de71e24aafc06e688321d1b347906e3c33c07e3751e328292488162612b"
+    assert hex(h.send) == "5d15bd73acd99aa50a9ba2a2b3602fd890ccaf7be85e802d20ca269d36420b47"
+    assert hex(g.my_proof) == "ac643e618e50c4f80471c3c35ddcefe0aa6a90486a4218f17110ca2ee389ab63"
+    assert hex(h.my_proof) == "e02bcfb147cf8b37b2781dc419ded542405d67a0103eb9bea4454a80e1100e56"
     assert h.accepts(g.my_proof) && g.accepts(h.my_proof)
     assert !h.accepts(h.my_proof)
     assert !h.accepts(b"")

@@ -1,5 +1,5 @@
 /// Starting with Windows: one value in your own account's Run list, holding this program's path.
-namespace bloodmirror
+namespace bloodymirror
 
 pub const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001
 pub const RUN: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"

@@ -6,7 +6,7 @@
 static void ready(void) { WSADATA d; WSAStartup(0x0202, &d); }
 
 // Connects to a name or address within `ms`. Returns a socket that never waits, or -1.
-unsigned long long bloodmirror_dial(const wchar_t *host, unsigned port, int ms) {
+unsigned long long bloodymirror_dial(const wchar_t *host, unsigned port, int ms) {
     ready();
     wchar_t service[8];
     wsprintfW(service, L"%u", port & 0xffff);
@@ -31,7 +31,7 @@ unsigned long long bloodmirror_dial(const wchar_t *host, unsigned port, int ms) 
 
 // Asks the local network who has this name. `tag` is 16 bytes made from it. Returns the address
 // that answered, in network order, or 0. A false answer only leads to a refused login.
-unsigned bloodmirror_find(const char *tag, size_t len, unsigned port, int ms) {
+unsigned bloodymirror_find(const char *tag, size_t len, unsigned port, int ms) {
     ready();
     char ask[20] = "BMQ1", got[64];
     if (len != 16) return 0;
@@ -55,7 +55,7 @@ unsigned bloodmirror_find(const char *tag, size_t len, unsigned port, int ms) {
 }
 
 // This PC's address on the local network. "Connecting" a UDP socket sends nothing.
-unsigned bloodmirror_lan(void) {
+unsigned bloodymirror_lan(void) {
     ready();
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) return 0;

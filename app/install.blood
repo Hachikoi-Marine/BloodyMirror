@@ -1,6 +1,6 @@
 /// Installing and removing. The program is its own installer: opened from anywhere but its
 /// installed folder, it offers to install itself.
-namespace bloodmirror
+namespace bloodymirror
 
 fn uninstall_key() -> str needs { Win, std.Unsafe } { named("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\$FILE") }
 const WM_CLOSE: u32 = 0x0010

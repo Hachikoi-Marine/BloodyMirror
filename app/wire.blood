@@ -1,5 +1,5 @@
 /// Messages between the PCs and the browser, and the pieces every connection uses.
-namespace bloodmirror
+namespace bloodymirror
 
 // Each message starts with one of these.
 pub const M_INFO: u8 = 1        // device: DeviceInfo as JSON
@@ -47,7 +47,7 @@ pub fn u32_at(b: [u8], at: u64) -> u32 requires at + 4 <= b.len { u16_at(b, at) 
 
 /// The tag used to look for a main PC, so its name isn't shouted across the network.
 pub fn name_tag(name: str) -> Vec<u8> {
-    let h = std.crypto.sha256(std.bytes.of_str("BloodMirror/1 find:${clean_name(name)}"))
+    let h = std.crypto.sha256(std.bytes.of_str("BloodyMirror/1 find:${clean_name(name)}"))
     h[0..16].to_vec()
 }
 

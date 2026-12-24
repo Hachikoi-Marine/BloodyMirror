@@ -11,7 +11,7 @@
 /// other -> main PC: proof (32)
 /// main PC -> other: proof (32), or one byte when refused
 /// After that every message is ChaCha20-Poly1305 with its own key and counter per direction.
-namespace bloodmirror
+namespace bloodymirror
 
 pub const ROLE_DEVICE: u8 = 1
 pub const ROLE_VIEWER: u8 = 2
@@ -131,7 +131,7 @@ pub fn name_problem(name: str) -> str {
 
 /// The password, stretched. This is what gets saved, so the password itself never is.
 pub fn password_key(name: str, password: str) -> Vec<u8> {
-    let salt = "BloodMirror/1:${clean_name(name)}"
+    let salt = "BloodyMirror/1:${clean_name(name)}"
     std.crypto.pbkdf2_hmac_sha256(std.bytes.of_str(password), std.bytes.of_str(salt), STRETCH, 32) ?? []
 }
 
@@ -139,7 +139,7 @@ fn sha(parts: std.bytes.Bytes) -> [u8; 32] { std.crypto.sha256(parts.view_of()) 
 
 fn base_point(key: [u8], sid: [u8]) -> [u8; 32] {
     let b = std.bytes.Bytes.new()
-    b.push_str("BloodMirror/1 base")
+    b.push_str("BloodyMirror/1 base")
     b.push_bytes(key)
     b.push_bytes(sid)
     map_to_curve(sha(b))
@@ -176,7 +176,7 @@ pub fn Exchange.finish(x: Exchange, main_side: bool, sid: [u8], role: u8, name: 
     if any == 0 { return .None }
     let (guest, host) = if main_side { (other, x.public) } else { (x.public, other) }
     let t = std.bytes.Bytes.new()
-    t.push_str("BloodMirror/1 keys")
+    t.push_str("BloodyMirror/1 keys")
     t.push_bytes(sid)
     t.push_bytes(guest)
     t.push_byte(role)

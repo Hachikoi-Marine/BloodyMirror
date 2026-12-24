@@ -1,8 +1,8 @@
 /// The side being watched: joins the main PC, sends pictures of the screen and does what the viewer
 /// asks. It tells the person at this PC whenever somebody starts watching.
-namespace bloodmirror
+namespace bloodymirror
 
-pub const SHARE_MUTEX: str = "Local\\BloodMirrorShare"
+pub const SHARE_MUTEX: str = "Local\\BloodyMirrorShare"
 /// Tells the background copy that somebody started or stopped watching.
 pub const TO_WATCHED: u32 = 0x800A
 const GRAB_CAP: u64 = 32 * 1024 * 1024 - 64

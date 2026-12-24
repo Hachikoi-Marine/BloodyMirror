@@ -1,12 +1,12 @@
 Package {
-    name: "bloodmirror"
+    name: "bloodymirror"
     version: "0.1.0"
-    entry: "bloodmirror.main"
+    entry: "bloodymirror.main"
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }]
     ffi: Ffi {
         // build.ps1 fills this list in from win32.blood.
         symbols: [
-            "bloodmirror_*",
+            "bloodymirror_*",
             "1",
             "accept",
             "AppendMenuW",

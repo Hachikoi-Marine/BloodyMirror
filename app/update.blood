@@ -1,6 +1,6 @@
 /// Updates: looks at the newest release on GitHub, says so when it is newer, and installs it when
 /// you agree. Every check is a separate short-lived process, so the engine stays small.
-namespace bloodmirror
+namespace bloodymirror
 
 /// The file every release must have attached, under exactly this name.
 pub fn setup_file() -> str { "$FILE-Setup.exe" }
@@ -57,7 +57,7 @@ pub fn read_release(text: str) -> Option<(u32, str)> {
 
 /// Tests point this at a folder of their own.
 fn test_feed() -> str needs { Win, std.Unsafe } {
-    if env_text("BLOODMIRROR_TEST").is_empty() { "" } else { env_text("BLOODMIRROR_TEST_FEED") }
+    if env_text("BLOODYMIRROR_TEST").is_empty() { "" } else { env_text("BLOODYMIRROR_TEST_FEED") }
 }
 
 fn latest() -> Option<(u32, str)> needs { std.sys.Fs, Win, std.Unsafe } {
@@ -97,7 +97,7 @@ pub fn run_check() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
     0
 }
 
-@c_fn("bloodmirror_download_thread")
+@c_fn("bloodymirror_download_thread")
 fn download_thread(_arg: u64) -> u32 {
     provide { Win, std.Unsafe } {
         let ok = Win.download(SCRATCH + URL_SLOT * 8192, SCRATCH + FILE_SLOT * 8192) != 0

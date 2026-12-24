@@ -1,6 +1,6 @@
 # Third-party notices
 
-BloodMirror includes the Blood UI library (`pkg/`), and its program file includes parts of the Blood runtime and standard library. Both are under the MIT License below. Blood's own third-party notices follow it.
+BloodyMirror includes the Blood UI library (`pkg/`), and its program file includes parts of the Blood runtime and standard library. Both are under the MIT License below. Blood's own third-party notices follow it.
 
 ## Blood
 

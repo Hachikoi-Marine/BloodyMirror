@@ -3,7 +3,7 @@
 #include <shobjidl.h>
 #include <shlguid.h>
 
-int bloodmirror_shortcut(const wchar_t *link, const wchar_t *target, const wchar_t *about) {
+int bloodymirror_shortcut(const wchar_t *link, const wchar_t *target, const wchar_t *about) {
     IShellLinkW *s = NULL;
     IPersistFile *f = NULL;
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);

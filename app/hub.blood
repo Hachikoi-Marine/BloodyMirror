@@ -1,6 +1,6 @@
 /// The main PC's side: takes connections, checks logins, serves the web app and passes pictures and
 /// clicks between the PC being watched and whoever watches it. One loop, no threads.
-namespace bloodmirror
+namespace bloodymirror
 
 const NEW: u8 = 0
 const RAW: u8 = 1
@@ -127,7 +127,7 @@ fn Hub.watch(mut h: Hub, i: u64, id: u32) {
     h.conns[d].other = h.conns[i].id
     let m = std.bytes.Bytes.new()
     m.push_byte(M_START)
-    let what = if h.conns[i].kind == WEB { "a browser" } else { "BloodMirror" }
+    let what = if h.conns[i].kind == WEB { "a browser" } else { "BloodyMirror" }
     m.push_str(if h.conns[i].ip == LOOPBACK { "$what on the main PC" } else { "$what at ${ip_text(h.conns[i].ip)}" })
     h.conns[d].send(m)
 }
@@ -359,7 +359,7 @@ fn load_page() -> Vec<u8> needs { Win, std.Unsafe } {
     out
 }
 
-pub const HUB_MUTEX: str = "Local\\BloodMirrorHub"
+pub const HUB_MUTEX: str = "Local\\BloodyMirrorHub"
 
 /// True while this copy should keep going: same settings, and the background copy still there.
 pub fn still_wanted(gen: u32) -> bool needs { Win, std.Unsafe } {
@@ -385,7 +385,7 @@ pub fn run_hub() -> u8 needs { std.sys.Fs, Win, std.Unsafe, std.sys.Random } {
     poke32(ADDR_AT + 128, 1)
     let _ = Win.sock_option(door, 0xFFFF, -5, ADDR_AT + 128, 4)
     // Test runs stay inside this PC.
-    let from = if env_text("BLOODMIRROR_TEST").is_empty() { 0u32 } else { LOOPBACK }
+    let from = if env_text("BLOODYMIRROR_TEST").is_empty() { 0u32 } else { LOOPBACK }
     if Win.sock_bind(door, address(from, settings.port), 16) != 0 || Win.sock_listen(door, 16) != 0 {
         wr(SHARED, W_HUB, 2)
         wake_window()

@@ -1,6 +1,6 @@
 """Runs a main PC and a joining PC as two separate copies and talks to them with a client of its own.
 
-python tools/tunnel-test.py --exe BloodMirror-Setup.exe --out NEW_FOLDER
+python tools/tunnel-test.py --exe BloodyMirror-Setup.exe --out NEW_FOLDER
 
 Needs Python with the cryptography package. Everything stays on 127.0.0.1. The pointer moves for a moment.
 """
@@ -25,18 +25,18 @@ def x25519(k, u):
     return (x2 * pow(z2, P-2, P) % P).to_bytes(32, "little")
 H = lambda *a: hashlib.sha256(b"".join(a)).digest()
 M = lambda k, m: hmac.new(k, m, "sha256").digest()
-def stretch(name, pw): return hashlib.pbkdf2_hmac("sha256", pw.encode(), b"BloodMirror/1:" + name.strip().lower().encode(), 100000, 32)
+def stretch(name, pw): return hashlib.pbkdf2_hmac("sha256", pw.encode(), b"BloodyMirror/1:" + name.strip().lower().encode(), 100000, 32)
 
 class Client:
     def __init__(self, name=NAME, pw=PASSWORD, role=2):
         self.s = socket.create_connection(("127.0.0.1", PORT), 5); self.s.settimeout(8); self.n = self.r = 0
         n = name.strip().lower().encode(); key = stretch(name, pw)
         self.s.sendall(b"BMR1"); hello = self.get(19); assert hello[:3] == b"BM1"; sid = hello[3:]
-        a = os.urandom(32); mine = x25519(a, ell(H(b"BloodMirror/1 base", key, sid)))
+        a = os.urandom(32); mine = x25519(a, ell(H(b"BloodyMirror/1 base", key, sid)))
         self.s.sendall(mine + bytes([role, len(n)]) + n)
         theirs = self.get(32); self.refused = theirs[0] if len(theirs) == 1 else 0
         if self.refused: return
-        prk = M(H(b"BloodMirror/1 keys", sid, mine, bytes([role, len(n)]), n, theirs), x25519(a, theirs))
+        prk = M(H(b"BloodyMirror/1 keys", sid, mine, bytes([role, len(n)]), n, theirs), x25519(a, theirs))
         self.up, self.down, gp, hp = (M(prk, l) for l in (b"guest to main", b"main to guest", b"guest proof", b"main proof"))
         self.s.sendall(gp); got = self.get(32)
         if len(got) == 1: self.refused = got[0]; return
@@ -91,7 +91,7 @@ def main():
     def start(tag, role, address=""):
         d = out / tag; d.mkdir(); shutil.copy(a.exe, d / f"bm-{tag}.exe")
         (d / "settings.json").write_text(json.dumps(dict(role=role, name=NAME, key=protect(stretch(NAME, PASSWORD)), address=address, on=True, port=PORT)))
-        procs[tag] = subprocess.Popen([d / f"bm-{tag}.exe", "--engine"], env={**os.environ, "BLOODMIRROR_TEST": tag})
+        procs[tag] = subprocess.Popen([d / f"bm-{tag}.exe", "--engine"], env={**os.environ, "BLOODYMIRROR_TEST": "tunnel" + tag})
     def ok(text): print("ok  ", text, flush=True)
     before = cursor()
     try:
@@ -140,7 +140,7 @@ def main():
         r = socket.create_connection(("127.0.0.1", PORT), 5); r.settimeout(5); r.sendall(b"GET /ws HTTP/1.1\r\nHost: x\r\nOrigin: http://evil.example\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
         assert b"403" in r.recv(100); ok("another website can't connect")
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(2)
-        tag = H(b"BloodMirror/1 find:test room")[:16]; u.sendto(b"BMQ1" + tag, ("127.0.0.1", PORT)); assert u.recv(64) == b"BMA1" + tag
+        tag = H(b"BloodyMirror/1 find:test room")[:16]; u.sendto(b"BMQ1" + tag, ("127.0.0.1", PORT)); assert u.recv(64) == b"BMA1" + tag
         u.sendto(b"BMQ1" + bytes(16), ("127.0.0.1", PORT)); u.settimeout(0.5)
         try: u.recv(64); raise AssertionError("answered to another name")
         except TimeoutError: ok("the search is answered for the right name only")

@@ -1,6 +1,6 @@
 /// The background copy: a tray icon and whatever the app does while its window is closed. It never
 /// opens a window itself, which keeps it at a few MB.
-namespace bloodmirror
+namespace bloodymirror
 
 const WM_TIMER: u32 = 0x0113
 pub const TO_QUIT: u32 = 0x8006
@@ -13,15 +13,15 @@ const RIGHT_UP: u64 = 0x0205
 const NOTE_CLICKED: u64 = 0x0405
 const HOUR_MS: u32 = 3600000
 
-pub const ENGINE_MUTEX: str = "Local\\BloodMirrorEngine"
+pub const ENGINE_MUTEX: str = "Local\\BloodyMirrorEngine"
 
 /// Functions Windows calls. Each needs a matching `@c_fn`.
 pub extern service Callbacks {
-    @c_symbol("bloodmirror_download_thread")
+    @c_symbol("bloodymirror_download_thread")
     fn download_thread() -> std.ffi.CFn<fn(u64) -> u32>
-    @c_symbol("bloodmirror_view")
+    @c_symbol("bloodymirror_view")
     fn view() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>
-    @c_symbol("bloodmirror_window")
+    @c_symbol("bloodymirror_window")
     fn window() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>
 }
 
@@ -34,7 +34,7 @@ fn wake_window() needs { Win, std.Unsafe } {
     }
 }
 
-@c_fn("bloodmirror_window")
+@c_fn("bloodymirror_window")
 fn on_window(hwnd: u64, msg: u32, w: u64, l: u64) -> i64 {
     provide { Win } {
         // Callbacks have to return quickly, so pass tray clicks on to the loop below.
@@ -133,7 +133,7 @@ pub fn run_engine() -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe } {
     let settings = load_settings() ?? Settings {}
     wr(SHARED, W_WORKER, Win.thread_id())
     // Look for a new version once Windows has settled after sign-in, then every hour.
-    let testing = env_text("BLOODMIRROR_TEST")
+    let testing = env_text("BLOODYMIRROR_TEST")
     let check = if is_installed() { Win.set_timer(0, 0, if testing.is_empty() { 60000 } else { 1500 }, 0) } else { 0u64 }
     let parts = Win.set_timer(0, 0, 2000, 0)
     wr(SHARED, W_WATCHED, 0)

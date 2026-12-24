@@ -20,7 +20,7 @@ static IWICImagingFactory *wic(void) {
     return f;
 }
 
-void bloodmirror_dpi(void) { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+void bloodymirror_dpi(void) { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
 
 // ---- screens ----
 typedef struct { int *out; int n, cap; } Screens;
@@ -36,7 +36,7 @@ static BOOL CALLBACK add_screen(HMONITOR m, HDC dc, LPRECT r, LPARAM p) {
     return TRUE;
 }
 // Fills x, y, width, height for each screen, main one first. Returns how many.
-int bloodmirror_screens(int *out, int cap) {
+int bloodymirror_screens(int *out, int cap) {
     Screens s = { out, 0, cap };
     EnumDisplayMonitors(NULL, NULL, add_screen, (LPARAM)&s);
     return s.n;
@@ -108,7 +108,7 @@ static u8 *p32(u8 *p, u32 v) { p = p16(p, v & 0xffff); return p16(p, v >> 16); }
 // The changed parts of one screen: width, height, count, then for each part x, y, width, height,
 // length and a JPEG. Returns the size, 0 when nothing changed, or -1 when Windows shows nothing
 // (locked, or an administrator prompt is open).
-int bloodmirror_grab(int x, int y, int w, int h, int quality, int whole, u8 *out, int cap) {
+int bloodymirror_grab(int x, int y, int w, int h, int quality, int whole, u8 *out, int cap) {
     if (w < 1 || h < 1 || w > 16384 || h > 16384 || !grab_ready(w, h)) return -1;
     HDC screen = GetDC(NULL);
     BOOL ok = screen && BitBlt(g.dc, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT);
@@ -157,12 +157,12 @@ static void send_key(int scan, int down) {
     SendInput(1, &in, sizeof in);
 }
 // scan: bits 0-7 the key, bit 8 set for the extended keys (arrows, right Ctrl, ...).
-void bloodmirror_key(int scan, int down) {
+void bloodymirror_key(int scan, int down) {
     if (scan <= 0 || scan > 0x1ff) return;
     held[scan] = (u8)down;
     send_key(scan, down);
 }
-void bloodmirror_type(const wchar_t *text, int units) {
+void bloodymirror_type(const wchar_t *text, int units) {
     for (int i = 0; i < units; i++) {
         INPUT in[2] = { { INPUT_KEYBOARD }, { INPUT_KEYBOARD } };
         in[0].ki.wScan = in[1].ki.wScan = text[i];
@@ -172,7 +172,7 @@ void bloodmirror_type(const wchar_t *text, int units) {
     }
 }
 // Where the pointer goes, in screen pixels.
-void bloodmirror_move(int x, int y) {
+void bloodymirror_move(int x, int y) {
     int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     if (vw < 2 || vh < 2) return;
@@ -182,7 +182,7 @@ void bloodmirror_move(int x, int y) {
     SendInput(1, &in, sizeof in);
 }
 // 0 left, 1 middle, 2 right, 3 back, 4 forward: the numbers browsers use.
-void bloodmirror_button(int b, int down) {
+void bloodymirror_button(int b, int down) {
     static const DWORD flags[] = { MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XDOWN };
     if (b < 0 || b > 4) return;
     if (down) buttons |= 1 << b; else buttons &= ~(1 << b);
@@ -191,15 +191,15 @@ void bloodmirror_button(int b, int down) {
     if (b > 2) in.mi.mouseData = b - 2;
     SendInput(1, &in, sizeof in);
 }
-void bloodmirror_wheel(int dy, int dx) {
+void bloodymirror_wheel(int dy, int dx) {
     INPUT in = { INPUT_MOUSE };
     if (dy) { in.mi.dwFlags = MOUSEEVENTF_WHEEL; in.mi.mouseData = dy; SendInput(1, &in, sizeof in); }
     if (dx) { in.mi.dwFlags = MOUSEEVENTF_HWHEEL; in.mi.mouseData = dx; SendInput(1, &in, sizeof in); }
 }
 // Lets go of everything, so a lost connection never leaves a key stuck.
-void bloodmirror_let_go(void) {
+void bloodymirror_let_go(void) {
     for (int i = 1; i < 512; i++) if (held[i]) { held[i] = 0; send_key(i, 0); }
-    for (int b = 0; b < 5; b++) if (buttons >> b & 1) bloodmirror_button(b, 0);
+    for (int b = 0; b < 5; b++) if (buttons >> b & 1) bloodymirror_button(b, 0);
 }
 
 // ---- showing pictures ----
@@ -218,8 +218,8 @@ static int view_ready(int w, int h) {
 }
 static u32 r16(const u8 *p) { return p[0] | p[1] << 8; }
 
-// Draws what bloodmirror_grab made. Returns 0 if any of it is not as it should be.
-int bloodmirror_show(const u8 *in, int len) {
+// Draws what bloodymirror_grab made. Returns 0 if any of it is not as it should be.
+int bloodymirror_show(const u8 *in, int len) {
     IWICImagingFactory *f = wic();
     if (!f || len < 6) return 0;
     u32 w = r16(in), h = r16(in + 2), n = r16(in + 4);
@@ -255,7 +255,7 @@ static void fit(int cw, int ch, int *o) {
     if (h > ch) { h = ch; w = (int)((long long)ch * v.w / v.h); }
     o[0] = (cw - w) / 2; o[1] = (ch - h) / 2; o[2] = w; o[3] = h;
 }
-void bloodmirror_paint(HWND hwnd) {
+void bloodymirror_paint(HWND hwnd) {
     PAINTSTRUCT ps; RECT r; int o[4];
     HDC dc = BeginPaint(hwnd, &ps);
     GetClientRect(hwnd, &r);
@@ -273,7 +273,7 @@ void bloodmirror_paint(HWND hwnd) {
     EndPaint(hwnd, &ps);
 }
 // A point in the window as 0..65535 across the picture, x in the low half. -1 when nothing is shown.
-long long bloodmirror_point(HWND hwnd, int x, int y) {
+long long bloodymirror_point(HWND hwnd, int x, int y) {
     RECT r; int o[4];
     GetClientRect(hwnd, &r);
     if (!v.w) return -1;
@@ -285,10 +285,10 @@ long long bloodmirror_point(HWND hwnd, int x, int y) {
 }
 
 // ---- keeping the saved key readable only by this Windows account ----
-int bloodmirror_protect(const u8 *in, int len, u8 *out, int cap, int open) {
+int bloodymirror_protect(const u8 *in, int len, u8 *out, int cap, int open) {
     DATA_BLOB a = { len, (BYTE *)in }, b = { 0 };
     BOOL ok = open ? CryptUnprotectData(&a, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &b)
-                   : CryptProtectData(&a, L"BloodMirror", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &b);
+                   : CryptProtectData(&a, L"BloodyMirror", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &b);
     int n = ok && (int)b.cbData <= cap ? (int)b.cbData : 0;
     if (n) memcpy(out, b.pbData, n);
     if (b.pbData) { SecureZeroMemory(b.pbData, b.cbData); LocalFree(b.pbData); }

@@ -1,5 +1,5 @@
-/// BloodMirror. The first run installs it; after that it opens the window.
-namespace bloodmirror
+/// BloodyMirror. The first run installs it; after that it opens the window.
+namespace bloodymirror
 
 pub fn main() -> u8 {
     provide { std.sys.Host, Win, Callbacks, ui.WindowHost, std.Unsafe } {

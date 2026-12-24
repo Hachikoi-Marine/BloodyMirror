@@ -29,8 +29,8 @@ public static class T {
 }
 '@
 [void][T]::SetProcessDpiAwarenessContext([IntPtr](-4))
-$old=@{}; foreach($n in 'LOCALAPPDATA','APPDATA','TEMP','TMP','BLOODMIRROR_TEST','BLOODMIRROR_TEST_FEED'){ $old[$n]=[Environment]::GetEnvironmentVariable($n) }
-function Sandbox { $env:LOCALAPPDATA="$Out\local"; $env:APPDATA="$Out\roaming"; $env:TEMP=$env:TMP="$Out\temp"; $env:BLOODMIRROR_TEST='1'; $env:BLOODMIRROR_TEST_FEED='file:///'+$feed.Replace('\','/')+'/' }
+$old=@{}; foreach($n in 'LOCALAPPDATA','APPDATA','TEMP','TMP','BLOODYMIRROR_TEST','BLOODYMIRROR_TEST_FEED'){ $old[$n]=[Environment]::GetEnvironmentVariable($n) }
+function Sandbox { $env:LOCALAPPDATA="$Out\local"; $env:APPDATA="$Out\roaming"; $env:TEMP=$env:TMP="$Out\temp"; $env:BLOODYMIRROR_TEST='1'; $env:BLOODYMIRROR_TEST_FEED='file:///'+$feed.Replace('\','/')+'/' }
 function Restore { foreach($n in $old.Keys){ [Environment]::SetEnvironmentVariable($n,$old[$n]) } }
 function Launch($file,$a){ Sandbox; try { if($a){ Start-Process $file $a -PassThru }else{ Start-Process $file -PassThru } } finally { Restore } }
 $fail=0

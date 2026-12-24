@@ -60,4 +60,4 @@ $k=[math]::Min(480/$b.Width,428/$b.Height); $w=[int][math]::Round($b.Width*$k); 
 # Every size on light and dark, to look at before shipping.
 $c=New-Object Drawing.Bitmap 760,330; $g=[Drawing.Graphics]::FromImage($c); $g.Clear([Drawing.Color]::FromArgb(243,243,243)); $g.FillRectangle([Drawing.Brushes]::Black,0,165,760,165)
 foreach($y in 5,170){ $x=5; foreach($n in 16,20,24,32,48,64,128){ $m=[IO.MemoryStream]::new($p.Scale($l,$t,$side,$side,$n,$n).Png()); $im=[Drawing.Image]::FromStream($m); $g.DrawImage($im,$x,$y,$n,$n); $x+=$n+16 } }
-$sheet=Join-Path ([IO.Path]::GetTempPath()) 'bloodmirror-icon-sheet.png'; $c.Save($sheet); "look at $sheet"
+$sheet=Join-Path ([IO.Path]::GetTempPath()) 'bloodymirror-icon-sheet.png'; $c.Save($sheet); "look at $sheet"

@@ -9,8 +9,8 @@ try {
     $version = About VERSION; $file = About FILE; $out = Join-Path $PSScriptRoot "$file-Setup.exe"
     if ($version -notmatch '^\d{1,3}\.\d{1,3}\.\d{1,3}$') { throw "VERSION has to look like 1.2.3, not '$version'" }
     # The package file repeats the version and lists every Windows function used. Keep it in step.
-    $names = [regex]::Matches((Get-Content app\win32.blood -Raw), '= "(\w+)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notlike 'bloodmirror_*' } | Sort-Object -Unique
-    $list = "symbols: [`n            `"bloodmirror_*`",`n" + (($names | ForEach-Object { "            `"$_`",`n" }) -join '') + '        ]'
+    $names = [regex]::Matches((Get-Content app\win32.blood -Raw), '= "(\w+)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notlike 'bloodymirror_*' } | Sort-Object -Unique
+    $list = "symbols: [`n            `"bloodymirror_*`",`n" + (($names | ForEach-Object { "            `"$_`",`n" }) -join '') + '        ]'
     $old = Get-Content app\package.blood -Raw
     $new = [regex]::Replace($old, '(?s)symbols: \[.*?\n        \]', $list) -replace '(?m)^    version: ".*"', "    version: `"$version`""
     if ($new -cne $old) { [IO.File]::WriteAllText("$PSScriptRoot\app\package.blood", $new) }
@@ -18,9 +18,9 @@ try {
     if (-not (Test-Path art\icon.ico) -or -not (Test-Path art\logo.rgba)) { & tools\make-art.ps1 }
     if (-not $SkipTests) {
         blood check;         if ($LASTEXITCODE) { throw 'check failed' }
-        blood test bloodmirror; if ($LASTEXITCODE) { throw 'tests failed' }
+        blood test bloodymirror; if ($LASTEXITCODE) { throw 'tests failed' }
     }
-    blood build bloodmirror.main -o "$file-Setup.exe"; if ($LASTEXITCODE) { throw 'build failed (is the setup file still open?)' }
+    blood build bloodymirror.main -o "$file-Setup.exe"; if ($LASTEXITCODE) { throw 'build failed (is the setup file still open?)' }
     # Blood 0.0.22 can only build console programs. Mark this one as a windowed app, so that no
     # console opens: a two-byte field in the program's header, 3 = console, 2 = windowed.
     $bytes = [IO.File]::ReadAllBytes($out)

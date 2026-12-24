@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<title>BloodMirror</title>
+<title>BloodyMirror</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='2' width='14' height='10' rx='2' fill='%23e5484d'/><rect x='5' y='13' width='6' height='1.5' fill='%23e5484d'/></svg>">
 <style>
 :root { color-scheme: dark; --paper: #0f0f11; --card: #18181b; --line: #2a2a2f; --ink: #f4f4f5; --muted: #a1a1aa; --accent: #e5484d; --bad: #ff8589 }
@@ -40,7 +40,7 @@ canvas { position: absolute; touch-action: none; cursor: none; user-select: none
 </head>
 <body>
 <main id="login">
-  <h1>BloodMirror</h1>
+  <h1>BloodyMirror</h1>
   <p>Use the name and password set on the main PC.</p>
   <form id="form">
     <label>Name<input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32"></label>
@@ -104,7 +104,7 @@ function hmac(key) {
 }
 const cleanName = n => n.trim().replace(/[A-Z]/g, c => c.toLowerCase())
 function passwordKey(name, password) {
-  const f = hmac(enc.encode(password)); let u = f(join('BloodMirror/1:' + cleanName(name), [0, 0, 0, 1])); const out = u.slice()
+  const f = hmac(enc.encode(password)); let u = f(join('BloodyMirror/1:' + cleanName(name), [0, 0, 0, 1])); const out = u.slice()
   for (let i = 1; i < 100000; i++) { u = f(u); for (let j = 0; j < 32; j++) out[j] ^= u[j] }
   return out
 }
@@ -178,10 +178,10 @@ function open(key, n, sealed) {
   if (sealed.length < 16 || !same(poly1305(chacha(key, n, 0, new Uint8Array(32)), c), sealed.subarray(-16))) return null
   return chacha(key, n, 1, c)
 }
-function exchange(key, sid, secret) { return { secret, public: x25519(secret, toCurve(sha256(join('BloodMirror/1 base', key, sid)))) } }
+function exchange(key, sid, secret) { return { secret, public: x25519(secret, toCurve(sha256(join('BloodyMirror/1 base', key, sid)))) } }
 function finish(x, sid, name, theirs) {
   const shared = x25519(x.secret, theirs); if (shared.every(b => b === 0)) return null
-  const f = hmac(hmac(sha256(join('BloodMirror/1 keys', sid, x.public, [2, name.length], name, theirs)))(shared))
+  const f = hmac(hmac(sha256(join('BloodyMirror/1 keys', sid, x.public, [2, name.length], name, theirs)))(shared))
   return { up: f(enc.encode('guest to main')), down: f(enc.encode('main to guest')), mine: f(enc.encode('guest proof')), theirs: f(enc.encode('main proof')) }
 }
 
@@ -206,7 +206,7 @@ function connect(name, password) {
     sock.onmessage = e => {
       const b = new Uint8Array(e.data)
       if (step === 0) {
-        if (b.length !== 19 || dec.decode(b.subarray(0, 3)) !== 'BM1') return fail("This isn't a BloodMirror PC.")
+        if (b.length !== 19 || dec.decode(b.subarray(0, 3)) !== 'BM1') return fail("This isn't a BloodyMirror PC.")
         sid = b.slice(3); x = exchange(key, sid, crypto.getRandomValues(new Uint8Array(32)))
         sock.send(join(x.public, [2, name.length], name)); step = 1
       } else if (step < 3 && b.length === 1) fail(b[0] === 2 ? 'Too many wrong passwords. Wait a minute, then try again.' : 'Wrong name or password.')

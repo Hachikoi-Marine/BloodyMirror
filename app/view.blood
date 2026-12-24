@@ -1,6 +1,6 @@
 /// The window on the main PC that shows another PC and controls it. Windows calls `on_view`, which
 /// can't reach anything of ours, so it passes everything on to the loop as messages.
-namespace bloodmirror
+namespace bloodymirror
 
 const V_INPUT: u32 = 0x8100
 const WM_DESTROY: u32 = 0x0002
@@ -12,7 +12,7 @@ const WM_SYSKEYUP: u32 = 0x0105
 const WM_MOUSEMOVE: u32 = 0x0200
 const WM_MOUSEHWHEEL: u32 = 0x020E
 
-@c_fn("bloodmirror_view")
+@c_fn("bloodymirror_view")
 fn on_view(hwnd: u64, msg: u32, w: u64, l: u64) -> i64 {
     provide { Win } {
         if msg == WM_PAINT { Win.paint(hwnd); return 0 }

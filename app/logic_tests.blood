@@ -1,5 +1,5 @@
 /// Tests for everything that can be decided without Windows.
-namespace bloodmirror
+namespace bloodymirror
 
 test "settings survive the trip to text, and older files still load" {
     let s = Settings { role: "main", name: "hi", on: true }

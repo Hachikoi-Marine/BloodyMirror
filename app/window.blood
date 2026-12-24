@@ -1,5 +1,5 @@
 /// The app's window. Replace the middle of `draw` with your own.
-namespace bloodmirror
+namespace bloodymirror
 
 pub struct State {
     settings: Settings, startup: bool = false, update: u32 = 0, problem: str = ""

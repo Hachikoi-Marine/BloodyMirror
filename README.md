@@ -1,8 +1,8 @@
-# BloodMirror
+# BloodyMirror
 
 See and control your other PC, or this one from a browser. Written in [Blood](https://blood-lang.org).
 
-Install `BloodMirror-Setup.exe` on both PCs, then:
+Install `BloodyMirror-Setup.exe` on both PCs, then:
 
 1. **On the PC you control from:** choose **This is my main PC**, enter a name, click **Make one** for a password (or type your own) and click **Turn on**. If Windows asks about network access, allow private networks.
 2. **On the other PC:** choose **Join my main PC**, enter the same name and password and click **Connect**.
@@ -32,9 +32,9 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 
 `pwsh -File build.ps1` checks, tests and builds. It needs Blood 0.0.22, LLVM and the Visual Studio C++ tools.
 
-`tools/install-test.ps1 -Exe BloodMirror-Setup.exe -Out <new folder>` installs, updates and removes it for real, in a folder of its own.
+`tools/install-test.ps1 -Exe BloodyMirror-Setup.exe -Out <new folder>` installs, updates and removes it for real, in a folder of its own.
 
-`python tools/tunnel-test.py --exe BloodMirror-Setup.exe --out <new folder>` runs two copies on this PC and checks login, pictures, control and the limits on guessing.
+`python tools/tunnel-test.py --exe BloodyMirror-Setup.exe --out <new folder>` runs two copies on this PC and checks login, pictures, control and the limits on guessing.
 
 | File | What it does |
 |---|---|
@@ -55,7 +55,7 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 ## Release
 
 1. Raise `VERSION` in `app/about.blood`, then build and test.
-2. Publish a GitHub release tagged like `v0.1.0`, with `BloodMirror-Setup.exe` attached under exactly that name.
+2. Publish a GitHub release tagged like `v0.1.0`, with `BloodyMirror-Setup.exe` attached under exactly that name.
 
 ## Third-party parts
 

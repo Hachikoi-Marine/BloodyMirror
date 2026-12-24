@@ -1,7 +1,7 @@
 /// The settings file, `settings.json`, kept next to the program. Safe to edit by hand.
 ///
 /// Give every field added later a default, so that files from older versions still load.
-namespace bloodmirror
+namespace bloodymirror
 
 pub const PORT: u32 = 47600
 
