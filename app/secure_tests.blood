@@ -1,0 +1,86 @@
+/// The login and the tunnel, checked against values made by a separate program.
+namespace bloodmirror
+
+fn hex(b: [u8]) -> str { to_hex(b) }
+fn sha_of(s: str) -> [u8; 32] { std.crypto.sha256(std.bytes.of_str(s)) }
+
+test "points match the reference" {
+    let want = [
+        "44a0aae8fb0034cc287adefd16122434b62c4f64fc34cd8799467849180fe848",
+        "40f3ff09b203da46bae4e1509a2db89c14a4d08f772e826ba44969565c1c825e",
+        "7c54deb2c397663e611d9b54740b47ca56ce33ac4a128ab21abe4f05da1b2f0b",
+        "5a6a0413a5323a05de13b867aabd2c817ccfa9fe2b56512065b62e88cf216d1a",
+        "05e85a0c52c7ef0f0a901d2898a68da170716f608660f9d942d8719a1bf7aa02",
+        "dc9bbfcadc86685b8e8e7b4eea4c5ce74a7829e140a40f899b7c0bf2534b7960",
+    ]
+    let from = ["a", "b", "c", "d", "e", "f"]
+    for i in 0..6u64 { assert hex(map_to_curve(sha_of(from[i]))) == want[i] }
+    let zero: [u8; 32] = [0; 32]
+    let ones: [u8; 32] = [255; 32]
+    assert hex(map_to_curve(zero)) == "0000000000000000000000000000000000000000000000000000000000000000"
+    assert hex(map_to_curve(ones)) == "1e5942dd97c756040d27755f1e5b11349cd47d796c45d07052f7e5b11541c349"
+}
+
+fn sid_of() -> Vec<u8> { let v: Vec<u8> = []; for i in 0..16u64 { v.push(i.to_u8()) }; v }
+
+fn pair(host_password: str, guest_password: str) -> (Tunnel, Tunnel) fails { std.NotFound } {
+    let sid = sid_of()
+    let sevens: [u8; 32] = [7; 32]
+    let nines: [u8; 32] = [9; 32]
+    let g = Exchange.start(password_key(" My PC ", guest_password), sid, sevens)
+    let h = Exchange.start(password_key("my pc", host_password), sid, nines)
+    let .Some(gt) = g.finish(false, sid, ROLE_VIEWER, "my pc", h.public) else { fail std.NotFound {} }
+    let .Some(ht) = h.finish(true, sid, ROLE_VIEWER, "my pc", g.public) else { fail std.NotFound {} }
+    (ht, gt)
+}
+
+test "the whole login matches the reference" {
+    let key = password_key(" My PC ", "correct horse")
+    assert hex(key) == "bfdae9778328448b9c59396ec79198ff01a5b2d633f03aed7cb2dd7e627928da"
+    let sevens: [u8; 32] = [7; 32]
+    assert hex(Exchange.start(key, sid_of(), sevens).public) == "a82d5cf6bbf55296ae2ef9de4e701415a635309eda307bdb3cec7544f0620e60"
+    let (h, g) = pair("correct horse", "correct horse")?
+    assert hex(g.send) == "1e6f34fe61967720974848307deb9e7eef789568fc287c0eadabd946ff1c175d"
+    assert hex(h.send) == "670a1df0dd15e036832a996c22cb675012b2448f3a975fe48467df79c8af1c2c"
+    assert hex(g.my_proof) == "56923cc50d282fe5fdcb863a78573d7b705b3cb4110e1ad9169ef56c94fd4bea"
+    assert hex(h.my_proof) == "4b6d507d7708e3fec6ffdd33bdc8af8310c985585e72d37c439d08a7d35b5e80"
+    assert h.accepts(g.my_proof) && g.accepts(h.my_proof)
+    assert !h.accepts(h.my_proof)
+    assert !h.accepts(b"")
+}
+
+test "a wrong password is refused by both sides" {
+    let (h, g) = pair("correct horse", "correct house")?
+    assert !h.accepts(g.my_proof) && !g.accepts(h.my_proof)
+}
+
+test "a key that would make the result predictable is refused" {
+    let sevens: [u8; 32] = [7; 32]
+    let zero: [u8; 32] = [0; 32]
+    let x = Exchange.start(password_key("a", "b"), sid_of(), sevens)
+    assert x.finish(true, sid_of(), ROLE_VIEWER, "a", zero) is .None
+}
+
+test "changed and repeated messages are refused" {
+    let (h, g) = pair("correct horse", "correct horse")?
+    let one = std.bytes.Bytes.new()
+    g.seal(b"hello", mut one)
+    assert one.len() == 21
+    let got = std.bytes.Bytes.new()
+    assert h.open(one, mut got)
+    assert got.to_str()? == "hello"
+    assert !h.open(one, mut got)
+    let (h2, g2) = pair("correct horse", "correct horse")?
+    let two = std.bytes.Bytes.new()
+    g2.seal(b"hello", mut two)
+    let bent = two.view_of().to_vec()
+    bent[0] = bent[0] ^ 1
+    assert !h2.open(bent, mut got)
+}
+
+test "names are checked" {
+    assert name_problem("My PC-2.home") == ""
+    assert name_problem("  ") != ""
+    assert name_problem("a/b") != ""
+    assert name_problem("abcdefghijklmnopqrstuvwxyz1234567") != ""
+}

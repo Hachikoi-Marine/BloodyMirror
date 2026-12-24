@@ -1,0 +1,23 @@
+/// BloodMirror. The first run installs it; after that it opens the window.
+namespace bloodmirror
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Win, Callbacks, ui.WindowHost, std.Unsafe } {
+        // Before anything else: every helper that passes text to Windows uses this memory.
+        if !map_blocks() { return 2 }
+        let args = std.os.args()
+        let what = if args.len() > 0 { args[0].clone() } else { "" }
+        match what {
+            "--engine" => run_engine()
+            "--hub" => run_hub()
+            "--share" => run_share()
+            "--check" => run_check()
+            "--update" => run_update()
+            "--install-now" => run_install_now()
+            "--uninstall" => run_uninstall()
+            // Use it from where it is, without installing.
+            "--portable" => run_window()
+            _ => if what.starts_with("--view-") { run_view((std.num.parse_u64(what[7..what.len()]) ?? 0).to_u32()) } else if at_home() { run_window() } else { run_setup() }
+        }
+    }
+}

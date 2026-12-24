@@ -1,0 +1,67 @@
+/// The settings file, `settings.json`, kept next to the program. Safe to edit by hand.
+///
+/// Give every field added later a default, so that files from older versions still load.
+namespace bloodmirror
+
+pub const PORT: u32 = 47600
+
+@derive(std.Json, Eq, Show)
+pub struct Settings {
+    /// "main" for the PC that controls, "device" for one that joins it, "" before you choose.
+    role: str = ""
+    name: str = ""
+    /// Made from the password and readable only by this Windows account. Not the password itself.
+    key: str = ""
+    /// Where the main PC is. "" looks for it on the local network.
+    address: str = ""
+    on: bool = false
+    /// On the main PC: whether it can be seen and controlled too.
+    share_this: bool = true
+    /// Picture quality, 20 to 95.
+    quality: u32 = 70
+    port: u32 = 47600
+}
+
+pub fn Settings.is_main(s: Settings) -> bool { s.role == "main" }
+/// True when this PC's own screen is offered.
+pub fn Settings.shares(s: Settings) -> bool { s.on && !s.key.is_empty() && (s.role == "device" || (s.role == "main" && s.share_this)) }
+pub fn Settings.hosts(s: Settings) -> bool { s.on && !s.key.is_empty() && s.role == "main" }
+
+/// Files the app writes next to itself. Uninstalling deletes them, and then the empty folder.
+pub fn own_files() -> Vec<str> { ["settings.json", "skipped-update.txt"] }
+
+/// Text to settings. A file we cannot use is `.None`, never a half-read one.
+pub fn Settings.parse(text: str) -> Option<Settings> { try { .Some(std.json.decode<Settings>(text)?) } catch { _ => .None } }
+
+pub fn Settings.text(s: Settings) -> str {
+    let flat = std.json.encode<Settings>(s)
+    std.json.format_pretty(flat) ?? flat
+}
+
+/// The settings on disk, or fresh ones when there are none yet. `.None` when unreadable.
+pub fn load_settings() -> Option<Settings> needs { std.sys.Fs, Win, std.Unsafe } {
+    let path = "${exe_dir()}settings.json"
+    if !(std.sys.Fs.exists(path) ?? true) {
+        let s = Settings {}
+        let _ = save_settings(s)
+        return .Some(move s)
+    }
+    Settings.parse(std.sys.Fs.read_text(path) ?? "")
+}
+
+pub fn save_settings(s: Settings) -> bool needs { std.sys.Fs, Win, std.Unsafe } {
+    try { std.sys.write_text("${exe_dir()}settings.json", s.text())?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn through_windows(b: [u8], open: i32) -> Vec<u8> needs { Win, std.Unsafe } {
+    let at = SCRATCH + 9 * 8192
+    let n = Win.protect(b, at, 8192, open)
+    let out: Vec<u8> = []
+    let p = std.ffi.MutPtr.from_raw<u8>(at)
+    for i in 0..std.num.max(n, 0).to_u64() { out.push(p.read_at(i)); p.write_at(i, 0) }
+    out
+}
+/// Locks the key to this Windows account. "" if Windows refuses.
+pub fn lock_key(key: [u8]) -> str needs { Win, std.Unsafe } { to_hex(through_windows(key, 0)) }
+/// The key back, or nothing when the file came from another account or PC.
+pub fn open_key(s: str) -> Vec<u8> needs { Win, std.Unsafe } { through_windows(from_hex(s), 1) }

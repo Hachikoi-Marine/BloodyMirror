@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>BloodMirror</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='2' width='14' height='10' rx='2' fill='%23e5484d'/><rect x='5' y='13' width='6' height='1.5' fill='%23e5484d'/></svg>">
+<style>
+:root { color-scheme: dark; --paper: #0f0f11; --card: #18181b; --line: #2a2a2f; --ink: #f4f4f5; --muted: #a1a1aa; --accent: #e5484d; --bad: #ff8589 }
+* { box-sizing: border-box }
+html, body { height: 100%; margin: 0 }
+body { background: var(--paper); color: var(--ink); font: 15px/1.45 "Segoe UI", system-ui, sans-serif }
+[hidden] { display: none !important }
+main { max-width: 420px; margin: 0 auto; padding: max(12vh, 32px) 20px 32px; display: grid; gap: 14px }
+h1 { font-size: 22px; font-weight: 600; margin: 0 }
+p { margin: 0; color: var(--muted) }
+form, #list { display: grid; gap: 12px }
+label { display: grid; gap: 6px; color: var(--muted); font-size: 13px }
+input { font: inherit; color: var(--ink); background: #111113; border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px }
+button { font: 500 14px "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; cursor: pointer }
+button:hover { background: #232327 }
+button[aria-pressed=true], .go { background: var(--accent); border-color: var(--accent); color: #fff }
+.go:hover { background: #ec5d5e }
+button:disabled { opacity: .6; cursor: default }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+.bad { color: var(--bad) }
+.pc { display: flex; justify-content: space-between; gap: 12px; text-align: left; padding: 14px }
+.pc small { color: var(--muted); font-weight: 400 }
+#view { position: fixed; inset: 0; display: flex; flex-direction: column; background: #000 }
+#bar { display: flex; gap: 6px; align-items: center; padding: 6px max(8px, env(safe-area-inset-left)); background: var(--paper); border-bottom: 1px solid var(--line); overflow-x: auto; flex: none }
+#bar button { padding: 7px 11px; white-space: nowrap; flex: none }
+#who { padding: 0 6px; white-space: nowrap; font-weight: 500 }
+#bar label { display: flex; align-items: center; white-space: nowrap }
+#bar input { width: 90px; padding: 0; accent-color: var(--accent) }
+#room { flex: 1; min-height: 0; position: relative; overflow: hidden }
+canvas { position: absolute; touch-action: none; cursor: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; outline: none }
+#note { position: absolute; inset: auto 0 20px; margin: auto; width: fit-content; max-width: 90%; padding: 10px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px }
+#type { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; padding: 0; border: 0; font-size: 16px }
+</style>
+</head>
+<body>
+<main id="login">
+  <h1>BloodMirror</h1>
+  <p>Use the name and password set on the main PC.</p>
+  <form id="form">
+    <label>Name<input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32"></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button class="go" id="go">Connect</button>
+  </form>
+  <p class="bad" id="problem" role="alert"></p>
+</main>
+<main id="pick" hidden>
+  <h1>Choose a PC</h1>
+  <p class="bad" id="gone" role="alert"></p>
+  <div id="list"></div>
+  <p id="empty">No PC is sharing its screen right now.</p>
+</main>
+<div id="view" hidden>
+  <div id="bar">
+    <button id="back">Back</button><span id="who"></span>
+    <button id="keys">Keyboard</button><button id="right" aria-pressed="false">Right-click</button>
+    <button id="screen">Next screen</button><button id="full">Full screen</button>
+    <label>Quality<input id="quality" type="range" min="20" max="95" value="70"></label>
+  </div>
+  <div id="room"><canvas id="c" tabindex="0" aria-label="Screen of the other PC"></canvas>
+    <p id="note" role="status">Waiting for the picture...</p>
+    <textarea id="type" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type on the other PC"></textarea></div>
+</div>
+<script>
+'use strict'
+// ---- crypto: the same as app/secure.blood. Browsers only offer their own on https pages. ----
+const P = 2n ** 255n - 19n, A = 486662n, enc = new TextEncoder(), dec = new TextDecoder()
+const mod = a => (a %= P, a < 0n ? a + P : a)
+const pow = (a, e) => { let r = 1n; for (a = mod(a); e; e >>= 1n, a = a * a % P) if (e & 1n) r = r * a % P; return r }
+const num = b => { let r = 0n; for (let i = 31; i >= 0; i--) r = r << 8n | BigInt(i === 31 ? b[i] & 127 : b[i]); return r }
+const bytes = n => { const b = new Uint8Array(32); for (let i = 0; i < 32; i++, n >>= 8n) b[i] = Number(n & 255n); return b }
+const join = (...parts) => { const list = parts.map(p => typeof p === 'string' ? enc.encode(p) : p), out = new Uint8Array(list.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of list) { out.set(p, at); at += p.length } return out }
+
+const K = new Uint32Array(64), H0 = new Uint32Array(8)
+{ let n = 0; for (let c = 2; n < 64; c++) { let prime = true; for (let d = 2; d * d <= c; d++) if (c % d === 0) prime = false
+  if (prime) { if (n < 8) H0[n] = (Math.sqrt(c) % 1) * 2 ** 32; K[n++] = (Math.cbrt(c) % 1) * 2 ** 32 } } }
+const W = new Uint32Array(64)
+function block(h, d, at) {
+  for (let i = 0; i < 16; i++, at += 4) W[i] = d[at] << 24 | d[at + 1] << 16 | d[at + 2] << 8 | d[at + 3]
+  for (let i = 16; i < 64; i++) { const x = W[i - 15], y = W[i - 2]
+    W[i] = W[i - 16] + ((x >>> 7 | x << 25) ^ (x >>> 18 | x << 14) ^ x >>> 3) + W[i - 7] + ((y >>> 17 | y << 15) ^ (y >>> 19 | y << 13) ^ y >>> 10) }
+  let [a, b, c, e4, e, f, g, l] = h
+  for (let i = 0; i < 64; i++) {
+    const t = l + ((e >>> 6 | e << 26) ^ (e >>> 11 | e << 21) ^ (e >>> 25 | e << 7)) + (e & f ^ ~e & g) + K[i] + W[i] | 0
+    const u = ((a >>> 2 | a << 30) ^ (a >>> 13 | a << 19) ^ (a >>> 22 | a << 10)) + (a & b ^ a & c ^ b & c) | 0
+    l = g; g = f; f = e; e = e4 + t | 0; e4 = c; c = b; b = a; a = t + u | 0 }
+  h[0] += a; h[1] += b; h[2] += c; h[3] += e4; h[4] += e; h[5] += f; h[6] += g; h[7] += l
+}
+function sha256(m, h = H0.slice(), before = 0) {
+  const d = new Uint8Array(Math.ceil((m.length + 9) / 64) * 64), bits = (before + m.length) * 8
+  d.set(m); d[m.length] = 128; new DataView(d.buffer).setUint32(d.length - 4, bits)
+  for (let i = 0; i < d.length; i += 64) block(h, d, i)
+  const out = new Uint8Array(32), v = new DataView(out.buffer); h.forEach((x, i) => v.setUint32(i * 4, x)); return out
+}
+function hmac(key) {
+  const k = new Uint8Array(64), i = H0.slice(), o = H0.slice(); k.set(key.length > 64 ? sha256(key) : key)
+  block(i, k.map(b => b ^ 0x36), 0); block(o, k.map(b => b ^ 0x5c), 0)
+  return m => sha256(sha256(m, i.slice(), 64), o.slice(), 64)
+}
+const cleanName = n => n.trim().replace(/[A-Z]/g, c => c.toLowerCase())
+function passwordKey(name, password) {
+  const f = hmac(enc.encode(password)); let u = f(join('BloodMirror/1:' + cleanName(name), [0, 0, 0, 1])); const out = u.slice()
+  for (let i = 1; i < 100000; i++) { u = f(u); for (let j = 0; j < 32; j++) out[j] ^= u[j] }
+  return out
+}
+function toCurve(r) {
+  const u = num(r), v = mod(-A * pow(1n + 2n * u * u, P - 2n)), e = pow(v * v * v + A * v * v + v, (P - 1n) / 2n)
+  return bytes(e === P - 1n ? mod(-A - v) : v)
+}
+function x25519(secret, point) {
+  const k = secret.slice(); k[0] &= 248; k[31] = k[31] & 127 | 64
+  const s = num(k), u = num(point) % P; let x2 = 1n, z2 = 0n, x3 = u, z3 = 1n
+  for (let t = 254n; t >= 0n; t--) {
+    const bit = s >> t & 1n; if (bit) [x2, z2, x3, z3] = [x3, z3, x2, z2]
+    const a = x2 + z2, b = x2 - z2, aa = a * a % P, bb = b * b % P, e = aa - bb, da = (x3 - z3) * a % P, cb = (x3 + z3) * b % P
+    x3 = (da + cb) ** 2n % P; z3 = u * ((da - cb) ** 2n % P) % P; x2 = aa * bb % P; z2 = mod(e * (aa + 121665n * e))
+    if (bit) [x2, z2, x3, z3] = [x3, z3, x2, z2]
+  }
+  return bytes(mod(x2) * pow(z2, P - 2n) % P)
+}
+const LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1
+// ChaCha20 (RFC 8439): xors `data` in place, starting at block `counter`.
+function chacha(key, nonce, counter, data) {
+  const kv = new DataView(key.buffer, key.byteOffset), s = new Uint32Array(16), x = new Uint32Array(16), pad = new Uint8Array(x.buffer)
+  s.set([0x61707865, 0x3320646e, 0x79622d32, 0x6b206574]); for (let i = 0; i < 8; i++) s[4 + i] = kv.getUint32(i * 4, true)
+  s[12] = counter; s[13] = nonce; s[14] = Math.floor(nonce / 2 ** 32)
+  // The nonce is the 64-bit message number followed by four zero bytes.
+  for (let at = 0; at < data.length; at += 64, s[12]++) {
+    let [a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3] = s
+    for (let r = 0; r < 10; r++) {
+      a0 = a0 + b0 | 0; d0 ^= a0; d0 = d0 << 16 | d0 >>> 16; c0 = c0 + d0 | 0; b0 ^= c0; b0 = b0 << 12 | b0 >>> 20; a0 = a0 + b0 | 0; d0 ^= a0; d0 = d0 << 8 | d0 >>> 24; c0 = c0 + d0 | 0; b0 ^= c0; b0 = b0 << 7 | b0 >>> 25
+      a1 = a1 + b1 | 0; d1 ^= a1; d1 = d1 << 16 | d1 >>> 16; c1 = c1 + d1 | 0; b1 ^= c1; b1 = b1 << 12 | b1 >>> 20; a1 = a1 + b1 | 0; d1 ^= a1; d1 = d1 << 8 | d1 >>> 24; c1 = c1 + d1 | 0; b1 ^= c1; b1 = b1 << 7 | b1 >>> 25
+      a2 = a2 + b2 | 0; d2 ^= a2; d2 = d2 << 16 | d2 >>> 16; c2 = c2 + d2 | 0; b2 ^= c2; b2 = b2 << 12 | b2 >>> 20; a2 = a2 + b2 | 0; d2 ^= a2; d2 = d2 << 8 | d2 >>> 24; c2 = c2 + d2 | 0; b2 ^= c2; b2 = b2 << 7 | b2 >>> 25
+      a3 = a3 + b3 | 0; d3 ^= a3; d3 = d3 << 16 | d3 >>> 16; c3 = c3 + d3 | 0; b3 ^= c3; b3 = b3 << 12 | b3 >>> 20; a3 = a3 + b3 | 0; d3 ^= a3; d3 = d3 << 8 | d3 >>> 24; c3 = c3 + d3 | 0; b3 ^= c3; b3 = b3 << 7 | b3 >>> 25
+      a0 = a0 + b1 | 0; d3 ^= a0; d3 = d3 << 16 | d3 >>> 16; c2 = c2 + d3 | 0; b1 ^= c2; b1 = b1 << 12 | b1 >>> 20; a0 = a0 + b1 | 0; d3 ^= a0; d3 = d3 << 8 | d3 >>> 24; c2 = c2 + d3 | 0; b1 ^= c2; b1 = b1 << 7 | b1 >>> 25
+      a1 = a1 + b2 | 0; d0 ^= a1; d0 = d0 << 16 | d0 >>> 16; c3 = c3 + d0 | 0; b2 ^= c3; b2 = b2 << 12 | b2 >>> 20; a1 = a1 + b2 | 0; d0 ^= a1; d0 = d0 << 8 | d0 >>> 24; c3 = c3 + d0 | 0; b2 ^= c3; b2 = b2 << 7 | b2 >>> 25
+      a2 = a2 + b3 | 0; d1 ^= a2; d1 = d1 << 16 | d1 >>> 16; c0 = c0 + d1 | 0; b3 ^= c0; b3 = b3 << 12 | b3 >>> 20; a2 = a2 + b3 | 0; d1 ^= a2; d1 = d1 << 8 | d1 >>> 24; c0 = c0 + d1 | 0; b3 ^= c0; b3 = b3 << 7 | b3 >>> 25
+      a3 = a3 + b0 | 0; d2 ^= a3; d2 = d2 << 16 | d2 >>> 16; c1 = c1 + d2 | 0; b0 ^= c1; b0 = b0 << 12 | b0 >>> 20; a3 = a3 + b0 | 0; d2 ^= a3; d2 = d2 << 8 | d2 >>> 24; c1 = c1 + d2 | 0; b0 ^= c1; b0 = b0 << 7 | b0 >>> 25
+    }
+    x[0] = a0 + s[0]; x[1] = a1 + s[1]; x[2] = a2 + s[2]; x[3] = a3 + s[3]; x[4] = b0 + s[4]; x[5] = b1 + s[5]; x[6] = b2 + s[6]; x[7] = b3 + s[7]
+    x[8] = c0 + s[8]; x[9] = c1 + s[9]; x[10] = c2 + s[10]; x[11] = c3 + s[11]; x[12] = d0 + s[12]; x[13] = d1 + s[13]; x[14] = d2 + s[14]; x[15] = d3 + s[15]
+    if (!LE) for (let i = 0; i < 16; i++) { const w = x[i]; x[i] = w << 24 | (w & 0xff00) << 8 | w >>> 8 & 0xff00 | w >>> 24 }
+    const end = Math.min(64, data.length - at); for (let i = 0; i < end; i++) data[at + i] ^= pad[i]
+  }
+  return data
+}
+// Poly1305 on ten 13-bit limbs, over the ciphertext and its length (there is no extra data).
+function poly1305(key, m) {
+  const t = i => key[i] | key[i + 1] << 8, k = [0, 2, 4, 6, 8, 10, 12, 14].map(t)
+  const r = [k[0] & 0x1fff, (k[0] >>> 13 | k[1] << 3) & 0x1fff, (k[1] >>> 10 | k[2] << 6) & 0x1f03, (k[2] >>> 7 | k[3] << 9) & 0x1fff, (k[3] >>> 4 | k[4] << 12) & 0x00ff,
+    k[4] >>> 1 & 0x1ffe, (k[4] >>> 14 | k[5] << 2) & 0x1fff, (k[5] >>> 11 | k[6] << 5) & 0x1f81, (k[6] >>> 8 | k[7] << 8) & 0x1fff, k[7] >>> 5 & 0x007f]
+  const r5 = r.map(x => x * 5), h = new Float64Array(10), d = new Float64Array(10)
+  const add = (b, at) => {
+    const w = [0, 2, 4, 6, 8, 10, 12, 14].map(i => b[at + i] | b[at + i + 1] << 8)
+    h[0] += w[0] & 0x1fff; h[1] += (w[0] >>> 13 | w[1] << 3) & 0x1fff; h[2] += (w[1] >>> 10 | w[2] << 6) & 0x1fff; h[3] += (w[2] >>> 7 | w[3] << 9) & 0x1fff; h[4] += (w[3] >>> 4 | w[4] << 12) & 0x1fff
+    h[5] += w[4] >>> 1 & 0x1fff; h[6] += (w[4] >>> 14 | w[5] << 2) & 0x1fff; h[7] += (w[5] >>> 11 | w[6] << 5) & 0x1fff; h[8] += (w[6] >>> 8 | w[7] << 8) & 0x1fff; h[9] += w[7] >>> 5 | 0x800
+    for (let i = 0; i < 10; i++) { let s = 0; for (let j = 0; j < 10; j++) s += h[j] * (j <= i ? r[i - j] : r5[10 + i - j]); d[i] = s }
+    let c = 0; for (let i = 0; i < 10; i++) { const s = d[i] + c; c = Math.floor(s / 8192); h[i] = s - c * 8192 }
+    h[0] += c * 5; c = Math.floor(h[0] / 8192); h[0] -= c * 8192; h[1] += c
+  }
+  const whole = m.length & ~15; for (let i = 0; i < whole; i += 16) add(m, i)
+  if (whole < m.length) { const last = new Uint8Array(16); last.set(m.subarray(whole)); add(last, 0) }
+  const len = new Uint8Array(16); new DataView(len.buffer).setUint32(8, m.length, true); add(len, 0)
+  let v = 0n, s = 0n; for (let i = 9; i >= 0; i--) v = (v << 13n) + BigInt(h[i])
+  for (let i = 15; i >= 0; i--) s = s << 8n | BigInt(key[16 + i])
+  v = v % (2n ** 130n - 5n) + s; const tag = new Uint8Array(16); for (let i = 0; i < 16; i++, v >>= 8n) tag[i] = Number(v & 255n)
+  return tag
+}
+const same = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0 }
+function seal(key, n, plain) { const c = chacha(key, n, 1, plain.slice()); return join(c, poly1305(chacha(key, n, 0, new Uint8Array(32)), c)) }
+function open(key, n, sealed) {
+  const c = sealed.subarray(0, sealed.length - 16)
+  if (sealed.length < 16 || !same(poly1305(chacha(key, n, 0, new Uint8Array(32)), c), sealed.subarray(-16))) return null
+  return chacha(key, n, 1, c)
+}
+function exchange(key, sid, secret) { return { secret, public: x25519(secret, toCurve(sha256(join('BloodMirror/1 base', key, sid)))) } }
+function finish(x, sid, name, theirs) {
+  const shared = x25519(x.secret, theirs); if (shared.every(b => b === 0)) return null
+  const f = hmac(hmac(sha256(join('BloodMirror/1 keys', sid, x.public, [2, name.length], name, theirs)))(shared))
+  return { up: f(enc.encode('guest to main')), down: f(enc.encode('main to guest')), mine: f(enc.encode('guest proof')), theirs: f(enc.encode('main proof')) }
+}
+
+// ---- the connection ----
+const $ = id => document.getElementById(id)
+let ws, tunnel, sent = 0, got = 0, heard = 0, list = [], watching = null, queue = Promise.resolve()
+const show = id => { for (const v of ['login', 'pick', 'view']) $(v).hidden = v !== id }
+const send = (...parts) => { if (tunnel && ws.readyState === 1) ws.send(seal(tunnel.up, sent++, join(...parts))) }
+const le16 = v => [v & 255, v >> 8 & 255]
+
+function connect(name, password) {
+  return new Promise((yes, no) => {
+    const key = passwordKey(name, password), sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws')
+    let step = 0, sid, x, keys
+    sock.binaryType = 'arraybuffer'; tunnel = null; sent = got = 0
+    const fail = text => { no(new Error(text)); sock.close() }
+    const timer = setTimeout(() => fail("The main PC didn't answer."), 15000)
+    sock.onclose = () => {
+      clearTimeout(timer); no(new Error("Can't reach the main PC."))
+      if (tunnel && ws === sock) { tunnel = null; leave(); show('login'); $('problem').textContent = 'The connection was lost. Connect again.' }
+    }
+    sock.onmessage = e => {
+      const b = new Uint8Array(e.data)
+      if (step === 0) {
+        if (b.length !== 19 || dec.decode(b.subarray(0, 3)) !== 'BM1') return fail("This isn't a BloodMirror PC.")
+        sid = b.slice(3); x = exchange(key, sid, crypto.getRandomValues(new Uint8Array(32)))
+        sock.send(join(x.public, [2, name.length], name)); step = 1
+      } else if (step < 3 && b.length === 1) fail(b[0] === 2 ? 'Too many wrong passwords. Wait a minute, then try again.' : 'Wrong name or password.')
+      else if (step === 1) {
+        keys = b.length === 32 && finish(x, sid, name, b); if (!keys) return fail('The main PC sent something unexpected.')
+        sock.send(keys.mine); step = 2
+      } else if (step === 2) {
+        if (!same(b, keys.theirs)) return fail("This PC doesn't know the password, so it isn't your main PC.")
+        clearTimeout(timer); tunnel = keys; step = 3; heard = Date.now(); yes()
+      } else {
+        const m = open(tunnel.down, got++, b); if (!m) return sock.close()
+        heard = Date.now(); message(m)
+      }
+    }
+  })
+}
+setInterval(() => { if (!tunnel) return; send([30]); if (Date.now() - heard > 20000) ws.close() }, 5000)
+
+$('form').onsubmit = async e => {
+  e.preventDefault(); $('problem').textContent = ''; $('go').disabled = true; $('go').textContent = 'Connecting...'
+  const name = cleanName($('name').value)
+  await new Promise(r => setTimeout(r, 30)) // lets the button repaint before the password is stretched
+  try {
+    if (!/^[a-z0-9 ._-]{1,32}$/.test(name)) throw new Error('Wrong name or password.')
+    await connect(name, $('password').value); $('password').value = ''; $('gone').textContent = ''; show('pick')
+  } catch (err) { $('problem').textContent = err.message }
+  $('go').disabled = false; $('go').textContent = 'Connect'
+}
+
+function message(m) {
+  const kind = m[0]
+  if (kind === 20) { list = JSON.parse(dec.decode(m.subarray(1))); drawList() }
+  else if (kind === 2 && watching) queue = queue.then(() => picture(m)).catch(() => ws.close())
+  else if (kind === 3) note('Nothing to show: that PC is locked, or an administrator prompt is open.')
+  else if (kind === 23) { leave(); $('gone').textContent = m[1] === 1 ? 'Someone else is now viewing that PC.' : 'That PC disconnected.'; show('pick') }
+}
+function drawList() {
+  $('list').replaceChildren(...list.map(d => {
+    const b = document.createElement('button'), s = document.createElement('small'); b.className = 'pc'
+    b.append(d.name); s.textContent = d.this ? 'main PC' : ''; if (d.busy) s.textContent += (s.textContent ? ', ' : '') + 'being watched'
+    b.append(s); b.onclick = () => watch(d); return b
+  }))
+  $('empty').hidden = list.length > 0
+  if (watching) $('screen').hidden = (list.find(d => d.id === watching.id)?.screens.length ?? 1) < 2
+}
+
+// ---- the picture ----
+const c = $('c'), ctx = c.getContext('2d', { alpha: false })
+let screen = 0
+const note = text => { $('note').textContent = text; $('note').hidden = !text }
+function watch(d) {
+  watching = d; screen = 0; $('gone').textContent = ''; $('who').textContent = d.name; note('Waiting for the picture...'); show('view'); fit(); drawList()
+  const id = new Uint8Array(4); new DataView(id.buffer).setUint32(0, d.id, true); send([21], id); c.focus()
+}
+function leave() { watching = null; held.clear(); if (document.fullscreenElement) document.exitFullscreen(); ctx.fillRect(0, 0, c.width, c.height) }
+async function picture(m) {
+  const v = new DataView(m.buffer, m.byteOffset, m.length), w = v.getUint16(5, true), h = v.getUint16(7, true), n = v.getUint16(9, true), parts = []
+  for (let i = 0, at = 11; i < n; i++) { const size = v.getUint32(at + 8, true); parts.push([v.getUint16(at, true), v.getUint16(at + 2, true), m.subarray(at + 12, at + 12 + size)]); at += 12 + size }
+  const images = await Promise.all(parts.map(p => createImageBitmap(new Blob([p[2]], { type: 'image/jpeg' }))))
+  if (!watching) return
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; fit() }
+  images.forEach((im, i) => { ctx.drawImage(im, parts[i][0], parts[i][1]); im.close() })
+  note(''); send([10], m.subarray(1, 5))
+}
+function fit() {
+  const r = $('room'), k = Math.min(r.clientWidth / c.width, r.clientHeight / c.height), w = c.width * k, h = c.height * k
+  Object.assign(c.style, { width: w + 'px', height: h + 'px', left: (r.clientWidth - w) / 2 + 'px', top: (r.clientHeight - h) / 2 + 'px' })
+}
+new ResizeObserver(fit).observe($('room'))
+
+// ---- mouse and touch ----
+let place = null, rightNext = false, touches = new Map(), press = null
+const spot = e => { const r = c.getBoundingClientRect(), f = (v, a, n) => Math.max(0, Math.min(65535, Math.round((v - a) / n * 65535))); return [f(e.clientX, r.left, r.width), f(e.clientY, r.top, r.height)] }
+const flush = () => { if (place) { send([11], le16(place[0]), le16(place[1])); place = null } }
+const button = (b, down) => { flush(); send([12, b, down ? 1 : 0]) }
+;(function tick() { if (watching) flush(); requestAnimationFrame(tick) })()
+c.oncontextmenu = e => e.preventDefault()
+c.onpointerdown = e => {
+  e.preventDefault(); c.focus({ preventScroll: true }); c.setPointerCapture(e.pointerId)
+  if (e.pointerType === 'mouse') { place = spot(e); return button(e.button, true) }
+  touches.set(e.pointerId, e.clientY)
+  if (touches.size > 1) { clearTimeout(press?.timer); if (press?.down) button(0, false); press = null; return }
+  // A tap clicks, a hold right-clicks, moving drags. Two fingers scroll.
+  place = spot(e); flush()
+  press = { x: e.clientX, y: e.clientY, at: spot(e), down: false, timer: setTimeout(() => { if (press && !press.down) { button(2, true); button(2, false); press = null } }, 600) }
+}
+c.onpointermove = e => {
+  if (e.pointerType === 'mouse') { place = spot(e); return }
+  if (!touches.has(e.pointerId)) return
+  if (touches.size > 1) { const d = e.clientY - touches.get(e.pointerId); if (Math.abs(d) >= 4) { touches.set(e.pointerId, e.clientY); wheel(d * 2, 0) } return }
+  if (!press) return
+  if (!press.down && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(press.timer); press.down = true; button(0, true) }
+  if (press.down) place = spot(e)
+}
+c.onpointerup = c.onpointercancel = e => {
+  if (e.pointerType === 'mouse') return e.type === 'pointerup' ? button(e.button, false) : send([18])
+  touches.delete(e.pointerId); if (!press) return
+  clearTimeout(press.timer)
+  if (press.down) button(0, false)
+  else if (e.type === 'pointerup') { const b = rightNext ? 2 : 0; button(b, true); button(b, false); setRight(false) }
+  press = null
+}
+const wheel = (dy, dx) => { const f = v => le16(Math.max(-32768, Math.min(32767, Math.round(v)))); send([13], f(dy), f(dx)) }
+c.addEventListener('wheel', e => { e.preventDefault(); const k = e.deltaMode ? 40 : 1.2; wheel(-e.deltaY * k, e.deltaX * k) }, { passive: false })
+const setRight = on => { rightNext = on; $('right').setAttribute('aria-pressed', on) }
+$('right').onclick = () => setRight(!rightNext)
+
+// ---- keyboard: physical keys as the PC's own scan codes, 0x100 marking the extended ones ----
+const SCAN = { Escape: 1, Minus: 12, Equal: 13, Backspace: 14, Tab: 15, BracketLeft: 26, BracketRight: 27, Enter: 28, ControlLeft: 29, Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43, Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, NumpadMultiply: 55, AltLeft: 56, Space: 57, CapsLock: 58, NumLock: 0x145, ScrollLock: 70, Numpad7: 71, Numpad8: 72, Numpad9: 73, NumpadSubtract: 74, Numpad4: 75, Numpad5: 76, Numpad6: 77, NumpadAdd: 78, Numpad1: 79, Numpad2: 80, Numpad3: 81, Numpad0: 82, NumpadDecimal: 83, IntlBackslash: 86, F11: 87, F12: 88, NumpadEnter: 0x11c, ControlRight: 0x11d, NumpadDivide: 0x135, PrintScreen: 0x137, AltRight: 0x138, Home: 0x147, ArrowUp: 0x148, PageUp: 0x149, ArrowLeft: 0x14b, ArrowRight: 0x14d, End: 0x14f, ArrowDown: 0x150, PageDown: 0x151, Insert: 0x152, Delete: 0x153, MetaLeft: 0x15b, MetaRight: 0x15c, ContextMenu: 0x15d }
+;[...'1234567890'].forEach((k, i) => SCAN['Digit' + k] = 2 + i); [...'QWERTYUIOP'].forEach((k, i) => SCAN['Key' + k] = 16 + i); [...'ASDFGHJKL'].forEach((k, i) => SCAN['Key' + k] = 30 + i); [...'ZXCVBNM'].forEach((k, i) => SCAN['Key' + k] = 44 + i); for (let i = 1; i < 11; i++) SCAN['F' + i] = 58 + i
+const held = new Set()
+function keyEvent(e, down) {
+  const s = SCAN[e.code]; if (!s || !watching) return
+  e.preventDefault(); down ? held.add(e.code) : held.delete(e.code); send([14], le16(s), [down ? 1 : 0])
+}
+c.onkeydown = e => keyEvent(e, true); c.onkeyup = e => keyEvent(e, false)
+c.onblur = () => { held.clear(); send([18]) }
+// Phone keyboards don't say which key, only what was typed.
+const type = $('type')
+$('keys').onclick = () => { type.value = ' '; type.focus() }
+type.onkeydown = e => { if (['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); const s = SCAN[e.key]; send([14], le16(s), [1]); send([14], le16(s), [0]) } }
+type.oninput = e => {
+  if (e.isComposing && e.inputType !== 'insertCompositionText') return
+  const now = type.value, before = type.dataset.was ?? ' '; let k = 0; while (k < now.length && k < before.length && now[k] === before[k]) k++
+  for (let i = k; i < before.length; i++) { send([14], le16(14), [1]); send([14], le16(14), [0]) }
+  if (now.length > k) send([15], now.slice(k))
+  if (!now) type.value = ' '
+  type.dataset.was = type.value
+}
+type.onfocus = () => { type.dataset.was = type.value }
+
+$('back').onclick = () => { send([18]); send([22]); leave(); show('pick') }
+$('screen').onclick = () => { const n = list.find(d => d.id === watching.id)?.screens.length ?? 1; screen = (screen + 1) % n; send([16, screen]); c.focus() }
+$('quality').onchange = e => { send([17, +e.target.value]); c.focus() }
+$('full').onclick = async () => {
+  if (document.fullscreenElement) return document.exitFullscreen()
+  try { await $('view').requestFullscreen(); await navigator.keyboard?.lock?.() } catch {} c.focus()
+}
+</script>
+</body>
+</html>

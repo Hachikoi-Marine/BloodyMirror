@@ -1,0 +1,476 @@
+/// The main PC's side: takes connections, checks logins, serves the web app and passes pictures and
+/// clicks between the PC being watched and whoever watches it. One loop, no threads.
+namespace bloodmirror
+
+const NEW: u8 = 0
+const RAW: u8 = 1
+const WEB: u8 = 2
+
+const WAIT_KEY: u8 = 0
+const WAIT_PROOF: u8 = 1
+const INSIDE: u8 = 2
+
+const MOST: u64 = 48
+/// Wrong passwords from one address before it has to wait.
+const TRIES: u32 = 5
+const WAIT_MS: u64 = 60000
+/// Wrong passwords from everywhere within a minute before nobody may try.
+const TRIES_ALL: u32 = 30
+
+struct Conn {
+    sock: u64, ip: u32, born: u64, heard: u64
+    kind: u8 = 0, stage: u8 = 0, dead: bool = false
+    rx: std.bytes.Bytes, tx: std.bytes.Bytes, sid: Vec<u8>
+    exchange: Option<Exchange> = .None, tunnel: Option<Tunnel> = .None
+    role: u8 = 0, id: u32 = 0, info: DeviceInfo = DeviceInfo {}, name: str = ""
+    /// For a viewer, the device it watches. For a device, the viewer watching it. 0 for none.
+    other: u32 = 0
+}
+
+struct Tried { ip: u32, wrong: u32, until: u64 }
+
+struct Hub { conns: Vec<Conn>, name: str, key: Vec<u8>, tried: Vec<Tried>, last_id: u32, wrong_all: u32, minute: u64, page: Vec<u8> }
+
+// ---- limits on guessing ----
+
+fn Hub.must_wait(h: Hub, ip: u32, now: u64) -> bool {
+    if h.wrong_all >= TRIES_ALL && now - h.minute < WAIT_MS { return true }
+    for t in h.tried { if t.ip == ip && t.wrong >= TRIES && now < t.until { return true } }
+    false
+}
+
+fn Hub.count_wrong(mut h: Hub, ip: u32, now: u64) {
+    if now - h.minute >= WAIT_MS { h.minute = now; h.wrong_all = 0 }
+    h.wrong_all += 1
+    for i in 0..h.tried.len() {
+        if h.tried[i].ip == ip {
+            if now >= h.tried[i].until { h.tried[i].wrong = 0 }
+            h.tried[i].wrong = h.tried[i].wrong + 1
+            h.tried[i].until = now + WAIT_MS
+            return
+        }
+    }
+    if h.tried.len() >= 256 { h.tried.clear() }
+    h.tried.push(Tried { ip, wrong: 1, until: now + WAIT_MS })
+}
+
+fn Hub.forgive(mut h: Hub, ip: u32) { for i in 0..h.tried.len() { if h.tried[i].ip == ip { h.tried[i].wrong = 0 } } }
+
+// ---- sending ----
+
+/// The header of one WebSocket message from the server.
+pub fn web_head(mut out: std.bytes.Bytes, kind: u8, n: u64) {
+    out.push_byte(0x80 | kind)
+    if n < 126 { out.push_byte(n.to_u8()) }
+    else if n < 65536 { out.push_byte(126); out.push_u16_be(n.to_u16()) }
+    else { out.push_byte(127); out.push_u64_be(n) }
+}
+
+/// Queues bytes as they are, before the tunnel is up.
+fn Conn.plain(mut c: Conn, b: [u8]) {
+    if c.kind == WEB { web_head(mut c.tx, 2, b.len) }
+    c.tx.push_bytes(b)
+}
+
+fn Conn.send(mut c: Conn, b: [u8]) {
+    let .Some(t) = c.tunnel else { return }
+    if c.kind == WEB { web_head(mut c.tx, 2, b.len + 16) } else { c.tx.push_u32_le((b.len + 16).to_u32()) }
+    t.seal(b, mut c.tx)
+    c.tunnel = .Some(t)
+}
+
+fn Hub.find(h: Hub, id: u32) -> Option<u64> {
+    if id == 0 { return .None }
+    for i in 0..h.conns.len() { if h.conns[i].id == id && !h.conns[i].dead { return .Some(i) } }
+    .None
+}
+
+fn Hub.device_list(h: Hub) -> str {
+    let list: Vec<Listed> = []
+    for c in h.conns {
+        if c.role == ROLE_DEVICE && c.stage == INSIDE && !c.dead && !c.info.name.is_empty() {
+            list.push(Listed { id: c.id, name: c.info.name.clone(), this: c.ip == LOOPBACK, busy: c.other != 0, screens: c.info.screens.clone() })
+        }
+    }
+    std.json.encode<Vec<Listed>>(list)
+}
+
+/// Tells every viewer, and the window on this PC, which devices are here.
+fn Hub.announce(mut h: Hub) needs { Win, std.Unsafe } {
+    let json = h.device_list()
+    put_text(T_DEVICES, json)
+    wake_window()
+    let m = std.bytes.Bytes.new()
+    m.push_byte(M_LIST)
+    m.push_str(json)
+    for i in 0..h.conns.len() { if h.conns[i].role == ROLE_VIEWER && h.conns[i].stage == INSIDE { h.conns[i].send(m) } }
+}
+
+// ---- who watches what ----
+
+/// Ends what connection `i` was doing with the other side of its pair.
+fn Hub.unpair(mut h: Hub, i: u64, reason: u8) {
+    let other = h.conns[i].other
+    h.conns[i].other = 0
+    if h.find(other) is .Some(j) {
+        h.conns[j].other = 0
+        if h.conns[j].role == ROLE_DEVICE { h.conns[j].send([M_STOP]) } else { h.conns[j].send([M_GONE, reason]) }
+    }
+}
+
+fn Hub.watch(mut h: Hub, i: u64, id: u32) {
+    if h.conns[i].other != 0 { h.unpair(i, 0) }
+    let .Some(d) = h.find(id) else { h.conns[i].send([M_GONE, 0]); return }
+    if h.conns[d].role != ROLE_DEVICE { h.conns[i].send([M_GONE, 0]); return }
+    if h.conns[d].other != 0 { h.unpair(d, 1) }
+    h.conns[i].other = id
+    h.conns[d].other = h.conns[i].id
+    let m = std.bytes.Bytes.new()
+    m.push_byte(M_START)
+    let what = if h.conns[i].kind == WEB { "a browser" } else { "BloodMirror" }
+    m.push_str(if h.conns[i].ip == LOOPBACK { "$what on the main PC" } else { "$what at ${ip_text(h.conns[i].ip)}" })
+    h.conns[d].send(m)
+}
+
+// ---- messages ----
+
+/// One whole message from connection `i`.
+fn Hub.take(mut h: Hub, i: u64, msg: [u8]) needs { Win, std.Unsafe, std.sys.Random } {
+    let now = Win.ticks()
+    if h.conns[i].stage == WAIT_KEY { h.take_key(i, msg, now); return }
+    if h.conns[i].stage == WAIT_PROOF { h.take_proof(i, msg, now); return }
+    let .Some(t) = h.conns[i].tunnel else { h.conns[i].dead = true; return }
+    let m = std.bytes.Bytes.new()
+    let ok = t.open(msg, mut m)
+    h.conns[i].tunnel = .Some(t)
+    if !ok || m.len() == 0 { h.conns[i].dead = true; return }
+    let kind = m.view_of()[0]
+    if kind == M_PING { h.conns[i].send([M_PING]); return }
+    if h.conns[i].role == ROLE_DEVICE {
+        if kind == M_INFO {
+            let info = try { std.json.decode<DeviceInfo>(m.to_str_range(1, m.len())?)? } catch { _ => DeviceInfo {} }
+            if info.name.is_empty() || info.name.len() > 200 || info.screens.len() > 16 { h.conns[i].dead = true; return }
+            h.conns[i].info = move info
+            h.announce()
+        } else if kind == M_FRAME || kind == M_BLANK {
+            if h.find(h.conns[i].other) is .Some(j) { h.conns[j].send(m) }
+        }
+        return
+    }
+    if kind == M_WATCH && m.len() == 5 { h.watch(i, u32_at(m, 1)); h.announce() }
+    else if kind == M_UNWATCH { h.unpair(i, 0); h.announce() }
+    else if kind >= M_ACK && kind <= M_LET_GO { if h.find(h.conns[i].other) is .Some(j) { h.conns[j].send(m) } }
+}
+
+fn Hub.take_key(mut h: Hub, i: u64, msg: [u8], now: u64) needs { std.sys.Random } {
+    if msg.len < 34 || msg.len != 34 + msg[33].to_u64() || (msg[32] != ROLE_DEVICE && msg[32] != ROLE_VIEWER) { h.conns[i].dead = true; return }
+    if h.must_wait(h.conns[i].ip, now) { h.conns[i].plain([REFUSED_WAIT]); h.conns[i].stage = 9; return }
+    let name = std.text.from_utf8_slice(msg[34..msg.len]) ?? ""
+    let random = std.sys.Random.bytes(64) ?? []
+    if random.len() != 64 { h.conns[i].dead = true; return }
+    // With a wrong name, carry on with a random key: the answer then looks the same as for a wrong password.
+    let key = if std.crypto.ct_eq(std.bytes.of_str(name), std.bytes.of_str(h.name)) { h.key.clone() } else { random.slice(32, 64) }
+    let x = Exchange.start(key, h.conns[i].sid, random)
+    let .Some(t) = x.finish(true, h.conns[i].sid, msg[32], name, msg) else { h.conns[i].dead = true; return }
+    h.conns[i].role = msg[32]
+    h.conns[i].tunnel = .Some(t)
+    h.conns[i].stage = WAIT_PROOF
+    h.conns[i].plain(x.public)
+    // Counted now and forgiven on success, so that opening many logins at once doesn't add guesses.
+    h.count_wrong(h.conns[i].ip, now)
+}
+
+fn Hub.take_proof(mut h: Hub, i: u64, msg: [u8], now: u64) needs { Win, std.Unsafe } {
+    let .Some(t) = h.conns[i].tunnel else { h.conns[i].dead = true; return }
+    if !t.accepts(msg) { h.conns[i].plain([REFUSED_LOGIN]); h.conns[i].stage = 9; return }
+    h.forgive(h.conns[i].ip)
+    if h.wrong_all > 0 { h.wrong_all -= 1 }
+    h.conns[i].plain(t.my_proof)
+    h.conns[i].stage = INSIDE
+    h.last_id += 1
+    h.conns[i].id = h.last_id
+    h.conns[i].heard = now
+    if h.conns[i].role == ROLE_VIEWER {
+        let m = std.bytes.Bytes.new()
+        m.push_byte(M_LIST)
+        m.push_str(h.device_list())
+        h.conns[i].send(m)
+    }
+}
+
+// ---- the web side ----
+
+/// A header's value, or "".
+pub fn header(head: str, name: str) -> str {
+    for line in head.lines() {
+        if (line.find(":") ?? 0) == name.len() && std.text.eq_ignore_ascii_case(line[0..name.len()], name) {
+            return line[name.len() + 1..line.len()].trim()
+        }
+    }
+    ""
+}
+
+fn answer(status: str, kind: str, body: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n")
+    b.push_str("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n")
+    b.push_bytes(body)
+    b
+}
+
+/// The answer to a browser's WebSocket request key.
+pub fn web_accept(key: str) -> str {
+    std.enc.base64_str(std.crypto.sha1(std.bytes.of_str("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11")), .Standard)
+}
+
+fn Hub.take_http(mut h: Hub, i: u64) {
+    let text = std.text.from_utf8_lossy(h.conns[i].rx)
+    let end = text.find("\r\n\r\n") ?? {
+        if h.conns[i].rx.len() > 8192 { h.conns[i].dead = true }
+        return
+    }
+    let head = text[0..end].clone()
+    h.conns[i].rx.clear()
+    let first = head.lines()[0].split(" ")
+    let path = if first.len() > 1 { first[1].clone() } else { "" }
+    let host = header(head, "Host")
+    let origin = header(head, "Origin")
+    let key = header(head, "Sec-WebSocket-Key")
+    if path == "/ws" && !key.is_empty() {
+        // Only the page served from here may connect.
+        if host.is_empty() || (origin != "http://$host" && origin != "https://$host") {
+            h.conns[i].tx.push_bytes(answer("403 Forbidden", "text/plain", b"Not allowed"))
+            h.conns[i].stage = 9
+            return
+        }
+        h.conns[i].tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${web_accept(key)}\r\n\r\n")
+        h.conns[i].kind = WEB
+        h.conns[i].greet()
+        return
+    }
+    let reply = if path == "/" { answer("200 OK", "text/html; charset=utf-8", h.page) } else { answer("404 Not Found", "text/plain", b"Not here") }
+    h.conns[i].tx.push_bytes(reply)
+    h.conns[i].stage = 9
+}
+
+fn Conn.greet(mut c: Conn) {
+    let b = std.bytes.Bytes.new()
+    b.push_str("BM1")
+    b.push_bytes(c.sid)
+    c.plain(b)
+}
+
+pub enum WebPart { Whole { kind: u8, body: Vec<u8>, used: u64 }, More, Bad }
+
+/// One message from a browser. They are always masked, and ours are never split.
+pub fn web_part(rx: [u8], max: u64) -> WebPart {
+    if rx.len < 6 { return .More }
+    let kind = rx[0] & 15
+    if rx[0] & 0xF0 != 0x80 || rx[1] & 0x80 == 0 { return .Bad }
+    let n = (rx[1] & 127).to_u64()
+    let at: u64 = 2
+    if n == 126 { n = (rx[2].to_u64() << 8) | rx[3].to_u64(); at = 4 }
+    // Nothing a viewer sends needs the 64-bit length.
+    else if n == 127 { return .Bad }
+    if n > max { return .Bad }
+    if rx.len < at + 4 + n { return .More }
+    let body: Vec<u8> = Vec.with_capacity(n)
+    for k in 0..n { body.push(rx[at + 4 + k] ^ rx[at + (k & 3)]) }
+    .Whole { kind, body: move body, used: at + 4 + n }
+}
+
+// ---- the loop ----
+
+/// How many bytes the next message before the tunnel takes, or 0 when it isn't known yet.
+fn Conn.handshake_size(c: Conn) -> u64 {
+    if c.stage == WAIT_PROOF { return 32 }
+    if c.rx.len() < 34 { 0 } else { 34 + c.rx.view_of()[33].to_u64() }
+}
+
+fn Hub.process(mut h: Hub, i: u64) needs { Win, std.Unsafe, std.sys.Random } {
+    if h.conns[i].kind == NEW {
+        if h.conns[i].rx.len() < 4 { return }
+        let start = h.conns[i].rx.view_of()[0..4].to_vec()
+        if start == std.bytes.of_str("BMR1") {
+            h.conns[i].kind = RAW
+            h.conns[i].rx.consume(4)
+            h.conns[i].greet()
+        } else if start == std.bytes.of_str("GET ") { h.take_http(i) }
+        else { h.conns[i].dead = true }
+    }
+    while !h.conns[i].dead && h.conns[i].stage != 9 {
+        let c_len = h.conns[i].rx.len()
+        if h.conns[i].kind == RAW {
+            let msg: Vec<u8> = []
+            if h.conns[i].stage != INSIDE {
+                let n = h.conns[i].handshake_size()
+                if n == 0 || c_len < n { return }
+                msg = h.conns[i].rx.view_of()[0..n].to_vec()
+                h.conns[i].rx.consume(n)
+            } else {
+                if c_len < 4 { return }
+                let n = u32_at(h.conns[i].rx, 0).to_u64()
+                let most: u64 = if h.conns[i].role == ROLE_DEVICE { MAX_FRAME } else { 8192 }
+                if n < 17 || n > most { h.conns[i].dead = true; return }
+                if c_len < 4 + n { return }
+                msg = h.conns[i].rx.view_of()[4..4 + n].to_vec()
+                h.conns[i].rx.consume(4 + n)
+            }
+            h.take(i, msg)
+        } else if h.conns[i].kind == WEB {
+            match web_part(h.conns[i].rx, 8192) {
+                .More => return
+                .Bad => { h.conns[i].dead = true }
+                .Whole { kind, body, used } => {
+                    h.conns[i].rx.consume(used)
+                    if kind == 2 { h.take(i, body) }
+                    else if kind == 9 { web_head(mut h.conns[i].tx, 10, body.len()); h.conns[i].tx.push_bytes(body) }
+                    else if kind != 10 { h.conns[i].dead = true }
+                }
+            }
+        } else { return }
+    }
+}
+
+const LOOPBACK: u32 = 0x0100007F
+const ADDR_AT: u64 = 0x0000_4D45_0000_0000 + 12 * 8192
+
+fn address(ip: u32, port: u32) -> u64 needs { std.Unsafe } {
+    zero(ADDR_AT, 16)
+    poke32(ADDR_AT, 2 | ((port & 255) << 24) | (((port >> 8) & 255) << 16))
+    poke32(ADDR_AT + 4, ip)
+    poke32(ADDR_AT + 64, 16)
+    ADDR_AT
+}
+
+fn no_waiting(s: u64) needs { Win, std.Unsafe } {
+    poke32(ADDR_AT + 128, 1)
+    let _ = Win.sock_mode(s, 0x8004667E, ADDR_AT + 128)
+    let _ = Win.sock_option(s, 6, 1, ADDR_AT + 128, 4)
+}
+
+/// The page build.ps1 puts inside the program.
+fn load_page() -> Vec<u8> needs { Win, std.Unsafe } {
+    let res = Win.find_resource(0, 3, 10)
+    if res == 0 { return std.bytes.of_str("The web app is missing from this build.") }
+    let p = std.ffi.Ptr.from_raw<u8>(Win.lock_resource(Win.load_resource(0, res)))
+    let out: Vec<u8> = []
+    for i in 0..Win.resource_size(0, res).to_u64() { out.push(p.read_at(i)) }
+    out
+}
+
+pub const HUB_MUTEX: str = "Local\\BloodMirrorHub"
+
+/// True while this copy should keep going: same settings, and the background copy still there.
+pub fn still_wanted(gen: u32) -> bool needs { Win, std.Unsafe } {
+    if rd(SHARED, W_GEN) != gen { return false }
+    let m = Win.open_mutex(0x100000, 0, wide(0, named(ENGINE_MUTEX)))
+    if m != 0 { let _ = Win.close(m) }
+    m != 0
+}
+
+/// `--hub`: what the background copy starts on the main PC.
+pub fn run_hub() -> u8 needs { std.sys.Fs, Win, std.Unsafe, std.sys.Random } {
+    let _ = Win.create_mutex(0, 1, wide(0, named(HUB_MUTEX)))
+    if Win.last_error() == 183 { return 0 }
+    let gen = rd(SHARED, W_GEN)
+    let settings = load_settings() ?? Settings {}
+    let key = open_key(settings.key)
+    if !settings.hosts() { return 1 }
+    if key.len() != 32 { wr(SHARED, W_HUB, 3); wake_window(); rest(30000, gen); return 1 }
+    let _ = Win.sock_start(0x0202, SCRATCH + 14 * 8192)
+    let door = Win.socket(2, 1, 6)
+    let ask = Win.socket(2, 2, 17)
+    // Without this another program could listen on the same port and pose as the main PC.
+    poke32(ADDR_AT + 128, 1)
+    let _ = Win.sock_option(door, 0xFFFF, -5, ADDR_AT + 128, 4)
+    // Test runs stay inside this PC.
+    let from = if env_text("BLOODMIRROR_TEST").is_empty() { 0u32 } else { LOOPBACK }
+    if Win.sock_bind(door, address(from, settings.port), 16) != 0 || Win.sock_listen(door, 16) != 0 {
+        wr(SHARED, W_HUB, 2)
+        wake_window()
+        // Another program may be using the port. The background copy starts a new try after this one.
+        rest(3000, gen)
+        return 1
+    }
+    no_waiting(door)
+    let _ = Win.sock_bind(ask, address(from, settings.port), 16)
+    no_waiting(ask)
+    let tag = name_tag(settings.name)
+    let h = Hub { conns: [], name: clean_name(settings.name), key: move key, tried: [], last_id: 0, wrong_all: 0, minute: Win.ticks(), page: load_page() }
+    wr(SHARED, W_HUB, 1)
+    h.announce()
+    let checked = Win.ticks()
+    while true {
+        let now = Win.ticks()
+        if now - checked > 250 { checked = now; if !still_wanted(gen) { break } }
+        poll_set(0, door, false)
+        poll_set(1, ask, false)
+        for i in 0..h.conns.len() { poll_set(i + 2, h.conns[i].sock, h.conns[i].tx.len() > 0) }
+        let watched = h.conns.len()
+        poll_wait(watched + 2, 250)
+        if poll_got(1) { answer_search(ask, tag) }
+        for i in 0..watched {
+            if !poll_got(i + 2) { continue }
+            let before = h.conns[i].rx.len()
+            if !sock_fill(h.conns[i].sock, mut h.conns[i].rx) { h.conns[i].dead = true }
+            if h.conns[i].rx.len() > before { h.conns[i].heard = now }
+            // Before the login nobody may make this PC store much.
+            if h.conns[i].stage != INSIDE && h.conns[i].rx.len() > 16384 { h.conns[i].dead = true }
+            if !h.conns[i].dead { h.process(i) }
+        }
+        if poll_got(0) { h.let_in(door, now) }
+        h.settle(now)
+    }
+    for c in h.conns { let _ = Win.sock_close(c.sock) }
+    let _ = Win.sock_close(door)
+    let _ = Win.sock_close(ask)
+    wr(SHARED, W_HUB, 0)
+    put_text(T_DEVICES, "[]")
+    wake_window()
+    0
+}
+
+fn answer_search(ask: u64, tag: [u8]) needs { Win, std.Unsafe } {
+    let b: [u8; 64] = [0; 64]
+    let from = address(0, 0)
+    let n = Win.sock_recv_from(ask, mut b, 0, from, from + 64)
+    if n != 20 || b[0..4].to_vec() != std.bytes.of_str("BMQ1") || b[4..20].to_vec() != tag.to_vec() { return }
+    b[2] = 'A'
+    let _ = Win.sock_send_to(ask, b[0..20], 0, from, 16)
+}
+
+fn Hub.let_in(mut h: Hub, door: u64, now: u64) needs { Win, std.Unsafe, std.sys.Random } {
+    let from = address(0, 0)
+    let s = Win.sock_accept(door, from, from + 64)
+    if s == NO_SOCKET { return }
+    let ip = rd(ADDR_AT, 1)
+    let waiting: u64 = 0
+    for c in h.conns { if c.ip == ip && c.stage != INSIDE { waiting += 1 } }
+    let sid = std.sys.Random.bytes(16) ?? []
+    if h.conns.len() >= MOST || waiting >= 12 || sid.len() != 16 { let _ = Win.sock_close(s); return }
+    no_waiting(s)
+    h.conns.push(Conn { sock: s, ip, born: now, heard: now, rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), sid: move sid })
+}
+
+/// Sends what is waiting and removes connections that are finished.
+fn Hub.settle(mut h: Hub, now: u64) needs { Win, std.Unsafe } {
+    for i in 0..h.conns.len() {
+        if h.conns[i].tx.len() > 0 && !sock_drain(h.conns[i].sock, mut h.conns[i].tx) { h.conns[i].dead = true }
+        let c_stage = h.conns[i].stage
+        if c_stage == 9 && h.conns[i].tx.len() == 0 { h.conns[i].dead = true }
+        if c_stage != INSIDE && now - h.conns[i].born > 15000 { h.conns[i].dead = true }
+        if now > h.conns[i].heard + SILENCE_MS { h.conns[i].dead = true }
+        // A viewer that can't keep up stops confirming pictures long before this.
+        if h.conns[i].tx.len() > 2 * MAX_FRAME { h.conns[i].dead = true }
+    }
+    let changed = false
+    let i: u64 = 0
+    while i < h.conns.len() {
+        if !h.conns[i].dead { i += 1; continue }
+        if h.conns[i].stage == INSIDE { changed = true; h.unpair(i, 0) }
+        let _ = Win.sock_close(h.conns[i].sock)
+        try { let _ = h.conns.remove(i)? } catch { std.NotFound { .. } => return }
+    }
+    if changed { h.announce() }
+}

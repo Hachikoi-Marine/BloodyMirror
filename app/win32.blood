@@ -1,0 +1,213 @@
+/// The Windows calls this program makes. Strings and structs go through a scratch block.
+namespace bloodmirror
+
+@derive(Copy) @repr(C)
+pub struct Msg32 { hwnd: u64 = 0, message: u32 = 0, pad: u32 = 0, wparam: u64 = 0, lparam: u64 = 0, time: u32 = 0, x: i32 = 0, y: i32 = 0, tail: u32 = 0 }
+@derive(Copy) @repr(C)
+pub struct Point32 { x: i32 = 0, y: i32 = 0 }
+@derive(Copy) @repr(C)
+pub struct WndClass {
+    size: u32 = 80, style: u32 = 0, proc: u64 = 0, cls: i32 = 0, wnd: i32 = 0, instance: u64 = 0
+    icon: u64 = 0, cursor: u64 = 0, brush: u64 = 0, menu: u64 = 0, name: u64 = 0, icon_sm: u64 = 0
+}
+
+pub extern service Win {
+    fn valloc(addr: u64, size: u64, kind: u32, prot: u32) -> u64 = "VirtualAlloc"
+    fn module(name: u64) -> u64 = "GetModuleHandleW"
+    fn module_path(module: u64, out: u64, cap: u32) -> u32 = "GetModuleFileNameW"
+    fn last_error() -> u32 = "GetLastError"
+    fn sleep(ms: u32) = "Sleep"
+    fn ticks() -> u64 = "GetTickCount64"
+    fn create_mapping(file: u64, sec: u64, prot: u32, hi: u32, lo: u32, name: u64) -> u64 = "CreateFileMappingW"
+    fn map_at(h: u64, access: u32, hi: u32, lo: u32, size: u64, at: u64) -> u64 = "MapViewOfFileEx"
+    fn create_mutex(sec: u64, own: i32, name: u64) -> u64 = "CreateMutexW"
+    fn open_mutex(access: u32, inherit: i32, name: u64) -> u64 = "OpenMutexW"
+    fn close(h: u64) -> i32 = "CloseHandle"
+    fn thread_id() -> u32 = "GetCurrentThreadId"
+    fn create_thread(sec: u64, stack: u64, f: std.ffi.CFn<fn(u64) -> u32>, arg: u64, flags: u32, tid: u64) -> u64 = "CreateThread"
+    fn get_message(mut m: Msg32, hwnd: u64, lo: u32, hi: u32) -> i32 = "GetMessageW"
+    fn peek(mut m: Msg32, hwnd: u64, lo: u32, hi: u32, remove: u32) -> i32 = "PeekMessageW"
+    fn dispatch(m: Msg32) -> i64 = "DispatchMessageW"
+    fn post_thread(tid: u32, msg: u32, w: u64, l: u64) -> i32 = "PostThreadMessageW"
+    fn window_thread(hwnd: u64, pid: u64) -> u32 = "GetWindowThreadProcessId"
+    fn set_foreground(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn find_window(after_parent: u64, after: u64, class: u64, title: u64) -> u64 = "FindWindowExW"
+    fn register_class(c: WndClass) -> u16 = "RegisterClassExW"
+    fn create_window(ex: u32, class: u64, title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, inst: u64, param: u64) -> u64 = "CreateWindowExW"
+    fn def_proc(hwnd: u64, msg: u32, w: u64, l: u64) -> i64 = "DefWindowProcW"
+    fn set_timer(hwnd: u64, id: u64, ms: u32, f: u64) -> u64 = "SetTimer"
+    fn kill_timer(hwnd: u64, id: u64) -> i32 = "KillTimer"
+    fn cursor_pos(mut p: Point32) -> i32 = "GetCursorPos"
+    fn load_image(module: u64, id: u64, kind: u32, w: i32, h: i32, flags: u32) -> u64 = "LoadImageW"
+    fn metric(which: i32) -> i32 = "GetSystemMetrics"
+    fn find_resource(module: u64, id: u64, kind: u64) -> u64 = "FindResourceW"
+    fn resource_size(module: u64, res: u64) -> u32 = "SizeofResource"
+    fn load_resource(module: u64, res: u64) -> u64 = "LoadResource"
+    fn lock_resource(data: u64) -> u64 = "LockResource"
+    fn tray(op: u32, data: u64) -> i32 = "Shell_NotifyIconW"
+    fn popup_menu() -> u64 = "CreatePopupMenu"
+    fn add_item(menu: u64, flags: u32, id: u64, text: u64) -> i32 = "AppendMenuW"
+    fn track_menu(menu: u64, flags: u32, x: i32, y: i32, zero: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu"
+    fn destroy_menu(menu: u64) -> i32 = "DestroyMenu"
+    fn shell_open(hwnd: u64, verb: u64, file: u64, args: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+    fn reg_set(root: u64, key: u64, name: u64, kind: u32, data: u64, bytes: u32) -> i32 = "RegSetKeyValueW"
+    fn reg_get(root: u64, key: u64, name: u64, flags: u32, kind: u64, data: u64, bytes: u64) -> i32 = "RegGetValueW"
+    fn reg_delete(root: u64, key: u64, name: u64) -> i32 = "RegDeleteKeyValueW"
+    fn reg_delete_tree(root: u64, key: u64) -> i32 = "RegDeleteTreeW"
+    fn post(hwnd: u64, msg: u32, w: u64, l: u64) -> i32 = "PostMessageW"
+    fn env(name: u64, out: u64, cap: u32) -> u32 = "GetEnvironmentVariableW"
+    fn copy_file(from: u64, to: u64, fail_if_there: i32) -> i32 = "CopyFileW"
+    fn remove_dir(path: u64) -> i32 = "RemoveDirectoryW"
+    fn shortcut(link: u64, target: u64, about: u64) -> i32 = "bloodmirror_shortcut"
+    fn download(url: u64, file: u64) -> i32 = "bloodmirror_download"
+    fn sock_start(version: u16, data: u64) -> i32 = "WSAStartup"
+    fn socket(family: i32, kind: i32, proto: i32) -> u64 = "socket"
+    fn sock_bind(s: u64, addr: u64, len: i32) -> i32 = "bind"
+    fn sock_listen(s: u64, waiting: i32) -> i32 = "listen"
+    fn sock_accept(s: u64, addr: u64, len: u64) -> u64 = "accept"
+    fn sock_mode(s: u64, what: u32, arg: u64) -> i32 = "ioctlsocket"
+    fn sock_option(s: u64, level: i32, name: i32, value: u64, len: i32) -> i32 = "setsockopt"
+    fn sock_recv(s: u64, mut into: [u8], flags: i32) -> i32 = "recv"
+    fn sock_send(s: u64, bytes: [u8], flags: i32) -> i32 = "send"
+    fn sock_recv_from(s: u64, mut into: [u8], flags: i32, addr: u64, len: u64) -> i32 = "recvfrom"
+    fn sock_send_to(s: u64, bytes: [u8], flags: i32, addr: u64, len: i32) -> i32 = "sendto"
+    fn sock_error() -> i32 = "WSAGetLastError"
+    fn sock_poll(list: u64, n: u32, ms: i32) -> i32 = "WSAPoll"
+    fn sock_close(s: u64) -> i32 = "closesocket"
+    fn dial(host: u64, port: u32, ms: i32) -> u64 = "bloodmirror_dial"
+    fn find_main(tag: [u8], port: u32, ms: i32) -> u32 = "bloodmirror_find"
+    fn lan_address() -> u32 = "bloodmirror_lan"
+    fn dpi() = "bloodmirror_dpi"
+    fn screens(out: u64, cap: i32) -> i32 = "bloodmirror_screens"
+    fn grab(x: i32, y: i32, w: i32, h: i32, quality: i32, whole: i32, out: u64, cap: i32) -> i32 = "bloodmirror_grab"
+    fn key(scan: i32, down: i32) = "bloodmirror_key"
+    fn type_text(text: u64, units: i32) = "bloodmirror_type"
+    fn point_at(x: i32, y: i32) = "bloodmirror_move"
+    fn button(b: i32, down: i32) = "bloodmirror_button"
+    fn wheel(dy: i32, dx: i32) = "bloodmirror_wheel"
+    fn let_go() = "bloodmirror_let_go"
+    fn show(bytes: [u8]) -> i32 = "bloodmirror_show"
+    fn paint(hwnd: u64) = "bloodmirror_paint"
+    fn point(hwnd: u64, x: i32, y: i32) -> i64 = "bloodmirror_point"
+    fn protect(bytes: [u8], out: u64, cap: i32, open: i32) -> i32 = "bloodmirror_protect"
+    fn redraw(hwnd: u64, rect: u64, erase: i32) -> i32 = "InvalidateRect"
+    fn show_window(hwnd: u64, how: i32) -> i32 = "ShowWindow"
+    fn set_title(hwnd: u64, text: u64) -> i32 = "SetWindowTextW"
+    fn destroy_window(hwnd: u64) -> i32 = "DestroyWindow"
+    fn load_cursor(module: u64, id: u64) -> u64 = "LoadCursorW"
+    fn capture(hwnd: u64) -> u64 = "SetCapture"
+    fn release() -> i32 = "ReleaseCapture"
+    fn wait_input(n: u32, handles: u64, all: i32, ms: u32, mask: u32) -> u32 = "MsgWaitForMultipleObjects"
+    fn message_box(hwnd: u64, text: u64, title: u64, kind: u32) -> i32 = "MessageBoxW"
+}
+
+/// Shared words: the window and the background copy both see these.
+pub const W_WORKER: u64 = 1
+pub const W_UI: u64 = 2
+/// Goes up whenever something the window shows has changed.
+pub const W_SEQ: u64 = 3
+/// A newer version found on GitHub, or 0.
+pub const W_UPDATE: u64 = 4
+/// Goes up when settings change: the hub, sharing and viewing copies then stop.
+pub const W_GEN: u64 = 16
+/// 1 while someone is looking at this PC.
+pub const W_WATCHED: u64 = 17
+/// 1 while the hub is listening, 2 when it couldn't.
+pub const W_HUB: u64 = 18
+/// Texts, each with its length first. The window reads what other copies write.
+pub const T_SHARE: u64 = 4096
+pub const T_WATCHER: u64 = 5120
+pub const T_DEVICES: u64 = 8192
+pub const BLOCK_BYTES: u64 = 32768
+pub fn rd(b: u64, i: u64) -> u32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(b).read_at(i) }
+pub fn wr(b: u64, i: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(b).write_at(i, v) }
+
+/// Both blocks sit at fixed addresses so callbacks, which get no context, can find them.
+pub const SHARED: u64 = 0x0000_4D44_0000_0000
+pub const SCRATCH: u64 = 0x0000_4D45_0000_0000
+const SLOT: u64 = 8192
+
+/// Writes `s` as UTF-16 into scratch slot `n` (0 to 11) and returns its address.
+pub fn wide(n: u64, s: str) -> u64 needs { std.Unsafe } {
+    let units = std.sys.utf8_to_utf16_nul(s)
+    let at = SCRATCH + n * SLOT
+    let p = std.ffi.MutPtr.from_raw<u16>(at)
+    let max = SLOT / 2 - 1
+    let len = if units.len() > max { max } else { units.len() }
+    for i in 0..len { p.write_at(i, units[i]) }
+    p.write_at(len, 0)
+    at
+}
+
+/// Reads UTF-16 text up to its zero.
+pub fn read_wide(at: u64, max: u64) -> str needs { std.Unsafe } {
+    let units: Vec<u16> = []
+    let p = std.ffi.MutPtr.from_raw<u16>(at)
+    for i in 0..max {
+        let u = p.read_at(i)
+        if u == 0 { break }
+        units.push(u)
+    }
+    std.sys.utf16_to_utf8(units) ?? ""
+}
+
+pub fn poke32(at: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).write(v) }
+pub fn poke64(at: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(v) }
+pub fn zero(at: u64, bytes: u64) needs { std.Unsafe } { for i in 0..bytes / 8 { poke64(at + i * 8, 0) } }
+
+/// Maps both blocks. False if Windows refuses.
+pub fn map_blocks() -> bool needs { Win, std.Unsafe } {
+    if Win.valloc(SCRATCH, SLOT * 16, 0x3000, 4) != SCRATCH { return false }
+    let h = Win.create_mapping(std.u64.MAX, 0, 4, 0, BLOCK_BYTES.to_u32(), wide(0, named("Local\\${FILE}Block")))
+    if h == 0 { return false }
+    Win.map_at(h, 0xF001F, 0, 0, BLOCK_BYTES, SHARED) == SHARED
+}
+
+/// An environment variable, or "" when it isn't set.
+pub fn env_text(name: str) -> str needs { Win, std.Unsafe } {
+    let at = SCRATCH + 11 * SLOT
+    let n = Win.env(wide(10, name), at, 4000)
+    if n == 0 || n >= 4000 { "" } else { read_wide(at, 4000) }
+}
+
+/// The name something shared is known by in Windows. Test runs get their own, so they never touch
+/// an installed copy. Each value of the variable is a separate PC as far as the app can tell.
+pub fn named(s: str) -> str needs { Win, std.Unsafe } {
+    let run = env_text("BLOODMIRROR_TEST")
+    if run.is_empty() { s.clone() } else if run == "1" { "$s Test" } else { "$s Test $run" }
+}
+
+pub fn exe_path() -> str needs { Win, std.Unsafe } {
+    let n = Win.module_path(0, SCRATCH, 4000)
+    read_wide(SCRATCH, n.to_u64())
+}
+/// The folder the program is in, with its trailing backslash.
+pub fn exe_dir() -> str needs { Win, std.Unsafe } { folder_of(exe_path()) }
+
+pub fn folder_of(p: str) -> str {
+    let cut: u64 = 0
+    for i in 0..p.len() { if p.byte(i) == '\\' { cut = i + 1 } }
+    p[0..cut].clone()
+}
+
+pub fn complain(text: str) needs { Win, std.Unsafe } {
+    let title = named(NAME)
+    let _ = Win.message_box(0, wide(1, text), wide(2, title), 0x30)
+}
+
+/// Leaves a text of at most 16 KB (1000 bytes for the first two) where other copies can read it.
+pub fn put_text(at: u64, s: str) needs { std.Unsafe } {
+    let max: u64 = if at == T_DEVICES { 16000 } else { 1000 }
+    let b = if s.len() > max { s[0..s.floor_char_boundary(max)].clone() } else { s.clone() }
+    let p = std.ffi.MutPtr.from_raw<u8>(SHARED + at + 4)
+    wr(SHARED + at, 0, 0)
+    for i in 0..b.len() { p.write_at(i, b.byte(i)) }
+    wr(SHARED + at, 0, b.len().to_u32())
+}
+pub fn get_text(at: u64) -> str needs { std.Unsafe } {
+    let n = std.num.min(rd(SHARED + at, 0).to_u64(), 16000)
+    let p = std.ffi.MutPtr.from_raw<u8>(SHARED + at + 4)
+    let b = std.bytes.Bytes.new()
+    for i in 0..n { b.push_byte(p.read_at(i)) }
+    b.to_str() ?? ""
+}

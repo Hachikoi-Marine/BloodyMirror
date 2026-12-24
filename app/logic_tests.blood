@@ -1,0 +1,82 @@
+/// Tests for everything that can be decided without Windows.
+namespace bloodmirror
+
+test "settings survive the trip to text, and older files still load" {
+    let s = Settings { role: "main", name: "hi", on: true }
+    assert (Settings.parse(s.text()) ?? Settings {}) == s
+    assert Settings.parse("{}") == .Some(Settings {})
+    assert Settings.parse("{ nope") is .None
+}
+
+test "versions sort by age and anything odd is refused" {
+    assert parse_version("v0.3.0") == parse_version("0.3.0")
+    assert (parse_version("0.10.0") ?? 0) > (parse_version("0.9.9") ?? 0)
+    assert (parse_version("1.0.0") ?? 0) > (parse_version("0.99.99") ?? 0)
+    assert version_text(parse_version("v12.34.56") ?? 0) == "12.34.56"
+    for bad in ["", "v", "1.2", "1.2.3.4", "1..3", "1.2.", "1.2.3-beta", "1.2.3000", "../1.2.3"] { assert parse_version(bad) is .None }
+    assert newer(parse_version(VERSION) ?? 0) == 0
+    assert newer(parse_version("0.0.1") ?? 0) == 0
+    assert version_text(newer(parse_version("99.0.0") ?? 0)) == "99.0.0"
+}
+
+test "a release needs a version and the setup file's fingerprint" {
+    let hash = "5828d999f4adc5f3ddc609196c042f0338174e5e0325549c0576dcda13018a9a"
+    let good = "{\"id\":7,\"tag_name\":\"v0.4.1\",\"draft\":false,\"assets\":[{\"name\":\"LICENSE\",\"digest\":null},{\"name\":\"${setup_file()}\",\"size\":3,\"digest\":\"sha256:$hash\"}]}"
+    let found = read_release(good) ?? (0, "")
+    assert version_text(found.0) == "0.4.1"
+    assert found.1 == hash
+    assert read_release(good.replace("sha256:", "md5:")) is .None
+    assert read_release(good.replace("${setup_file()}", "other.exe")) is .None
+    assert read_release(good.replace("v0.4.1", "nightly")) is .None
+    assert read_release("{\"message\":\"API rate limit exceeded\"}") is .None
+    assert read_release("") is .None
+}
+
+test "only a switched-on PC with a password shares or hosts" {
+    let s = Settings { role: "main", key: "00", on: true }
+    assert s.hosts() && s.shares()
+    assert !Settings { share_this: false, ..s.clone() }.shares()
+    assert !Settings { on: false, ..s.clone() }.hosts()
+    assert !Settings { key: "", ..s.clone() }.hosts()
+    let d = Settings { role: "device", ..s.clone() }
+    assert d.shares() && !d.hosts()
+}
+
+test "addresses may name a port" {
+    assert split_address("home.example.org", 5) == ("home.example.org", 5)
+    assert split_address(" 1.2.3.4:99 ", 5) == ("1.2.3.4", 99)
+    assert split_address("a:zero", 5) == ("a", 5)
+    assert split_address("a:70000", 5) == ("a", 5)
+}
+
+test "the WebSocket answer is the one from the standard" {
+    assert web_accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+}
+
+test "browser messages are unmasked, and odd ones refused" {
+    let good: [u8; 8] = [0x82, 0x82, 1, 2, 3, 4, 'h' ^ 1, 'i' ^ 2]
+    match web_part(good, 100) {
+        .Whole { kind, body, used } => { assert kind == 2 && used == 8; assert body == std.bytes.of_str("hi") }
+        _ => { assert false }
+    }
+    assert web_part(good[0..7], 100) is .More
+    assert web_part(good, 1) is .Bad
+    let bare: [u8; 8] = [0x82, 0x02, 1, 2, 3, 4, 5, 6]
+    assert web_part(bare, 100) is .Bad
+    let huge: [u8; 8] = [0x82, 0xFF, 1, 2, 3, 4, 5, 6]
+    assert web_part(huge, 100) is .Bad
+}
+
+test "headers are found whatever their case" {
+    let head = "GET /ws HTTP/1.1\r\nHost: a:1\r\norigin:  http://a:1"
+    assert header(head, "host") == "a:1"
+    assert header(head, "Origin") == "http://a:1"
+    assert header(head, "Cookie") == ""
+}
+
+test "numbers in messages keep their sign" {
+    let b: [u8; 4] = [0x88, 0xFF, 0x78, 0x00]
+    assert i16_at(b, 0) == -120
+    assert i16_at(b, 2) == 120
+    assert u32_at(b, 0) == 0x0078FF88
+}

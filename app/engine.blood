@@ -1,0 +1,192 @@
+/// The background copy: a tray icon and whatever the app does while its window is closed. It never
+/// opens a window itself, which keeps it at a few MB.
+namespace bloodmirror
+
+const WM_TIMER: u32 = 0x0113
+pub const TO_QUIT: u32 = 0x8006
+pub const TO_UPDATE: u32 = 0x8008
+/// The window changed the settings: read them again.
+pub const TO_RELOAD: u32 = 0x8009
+const TO_TRAY: u32 = 0x8010
+const LEFT_UP: u64 = 0x0202
+const RIGHT_UP: u64 = 0x0205
+const NOTE_CLICKED: u64 = 0x0405
+const HOUR_MS: u32 = 3600000
+
+pub const ENGINE_MUTEX: str = "Local\\BloodMirrorEngine"
+
+/// Functions Windows calls. Each needs a matching `@c_fn`.
+pub extern service Callbacks {
+    @c_symbol("bloodmirror_download_thread")
+    fn download_thread() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("bloodmirror_view")
+    fn view() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>
+    @c_symbol("bloodmirror_window")
+    fn window() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>
+}
+
+/// Tells an open settings window that something it shows has changed.
+fn wake_window() needs { Win, std.Unsafe } {
+    let ui = rd(SHARED, W_UI)
+    if ui != 0 {
+        wr(SHARED, W_SEQ, (rd(SHARED, W_SEQ) + 1) & 0xFFFFFF)
+        let _ = Win.post_thread(ui, 0, 0, 0)
+    }
+}
+
+@c_fn("bloodmirror_window")
+fn on_window(hwnd: u64, msg: u32, w: u64, l: u64) -> i64 {
+    provide { Win } {
+        // Callbacks have to return quickly, so pass tray clicks on to the loop below.
+        if msg == TO_TRAY {
+            let _ = Win.post_thread(Win.thread_id(), TO_TRAY, w, l)
+            return 0
+        }
+        Win.def_proc(hwnd, msg, w, l)
+    }
+}
+
+/// The program's own icon, at the size the tray uses.
+fn tray_icon() -> u64 needs { Win } { Win.load_image(Win.module(0), 1, 1, Win.metric(49), Win.metric(50), 0) }
+
+fn tray_data(hwnd: u64, icon: u64) -> u64 needs { Win, std.Unsafe } {
+    let at = SCRATCH + 5 * 8192
+    zero(at, 976)
+    poke32(at, 976)
+    poke64(at + 8, hwnd)
+    poke32(at + 16, 1)
+    poke32(at + 20, 7)
+    poke32(at + 24, TO_TRAY)
+    poke64(at + 32, icon)
+    let tip = std.sys.utf8_to_utf16_nul(NAME)
+    let p = std.ffi.MutPtr.from_raw<u16>(at + 40)
+    for i in 0..tip.len() { p.write_at(i, tip[i]) }
+    at
+}
+
+fn put_wide(to: u64, s: str) needs { std.Unsafe } {
+    let units = std.sys.utf8_to_utf16_nul(s)
+    let p = std.ffi.MutPtr.from_raw<u16>(to)
+    for i in 0..units.len() { p.write_at(i, units[i]) }
+}
+
+/// A Windows notification. Clicking it opens the offer.
+fn tell_update(hwnd: u64, icon: u64, version: u32) needs { Win, std.Unsafe } {
+    let at = tray_data(hwnd, icon)
+    poke32(at + 20, 0x10)
+    put_wide(at + 304, "Click to update.")
+    put_wide(at + 820, "$NAME ${version_text(version)} is available")
+    poke32(at + 948, 4)
+    poke64(at + 968, icon)
+    let _ = Win.tray(1, at)
+}
+
+/// Tells the person at this PC that somebody is looking.
+fn tell_watched(hwnd: u64, icon: u64) needs { Win, std.Unsafe } {
+    let at = tray_data(hwnd, icon)
+    poke32(at + 20, 0x10)
+    put_wide(at + 304, "By ${get_text(T_WATCHER)}. To stop it, right-click the $NAME icon here.")
+    put_wide(at + 820, "Your screen is being watched")
+    poke32(at + 948, 4)
+    poke64(at + 968, icon)
+    let _ = Win.tray(1, at)
+}
+
+fn running(mutex: str) -> bool needs { Win, std.Unsafe } {
+    let m = Win.open_mutex(0x100000, 0, wide(0, named(mutex)))
+    if m != 0 { let _ = Win.close(m) }
+    m != 0
+}
+
+/// Starts the parts these settings ask for. Each part stops by itself when the settings change.
+fn keep_running(s: Settings) needs { Win, std.Unsafe } {
+    if s.hosts() && !running(HUB_MUTEX) { run_self("--hub") }
+    if s.shares() && !running(SHARE_MUTEX) { run_self("--share") }
+}
+
+fn tray_menu(hwnd: u64, sharing: bool) -> i32 needs { Win, std.Unsafe } {
+    let menu = Win.popup_menu()
+    let _ = Win.add_item(menu, 0, 1, wide(0, "Open $NAME"))
+    let update = newer(rd(SHARED, W_UPDATE))
+    if update != 0 { let _ = Win.add_item(menu, 0, 2, wide(1, "Update to ${version_text(update)}")) }
+    if sharing { let _ = Win.add_item(menu, 0, 4, wide(3, "Stop sharing this screen")) }
+    let _ = Win.add_item(menu, 0x800, 0, 0)
+    let _ = Win.add_item(menu, 0, 3, wide(2, "Quit"))
+    let p = Point32 {}
+    let _ = Win.cursor_pos(mut p)
+    let _ = Win.set_foreground(hwnd)
+    let picked = Win.track_menu(menu, 0x180, p.x, p.y, 0, hwnd, 0)
+    let _ = Win.destroy_menu(menu)
+    picked
+}
+
+pub fn run_engine() -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe } {
+    let _ = Win.create_mutex(0, 1, wide(0, named(ENGINE_MUTEX)))
+    if Win.last_error() == 183 { return 0 }
+    let class = WndClass { proc: Callbacks.window().raw(), instance: Win.module(0), name: wide(7, named("$NAME host")) }
+    let _ = Win.register_class(class)
+    let host = Win.create_window(0, wide(7, named("$NAME host")), wide(6, ""), 0, 0, 0, 0, 0, 0, 0, Win.module(0), 0)
+    let icon = tray_icon()
+    let _ = Win.tray(0, tray_data(host, icon))
+    let m = Msg32 {}
+    let _ = Win.peek(mut m, 0, 0, 0, 0)
+    let settings = load_settings() ?? Settings {}
+    wr(SHARED, W_WORKER, Win.thread_id())
+    // Look for a new version once Windows has settled after sign-in, then every hour.
+    let testing = env_text("BLOODMIRROR_TEST")
+    let check = if is_installed() { Win.set_timer(0, 0, if testing.is_empty() { 60000 } else { 1500 }, 0) } else { 0u64 }
+    let parts = Win.set_timer(0, 0, 2000, 0)
+    wr(SHARED, W_WATCHED, 0)
+    wr(SHARED, W_GEN, (rd(SHARED, W_GEN) + 1) & 0xFFFFFF)
+    keep_running(settings)
+    // The version already announced, so that each one is announced once.
+    let told: u32 = 0
+    while Win.get_message(mut m, 0, 0, 0) > 0 {
+        if m.hwnd != 0 { let _ = Win.dispatch(m); continue }
+        match m.message {
+            TO_RELOAD => {
+                if load_settings() is .Some(fresh) { settings = fresh.clone() }
+                wr(SHARED, W_GEN, (rd(SHARED, W_GEN) + 1) & 0xFFFFFF)
+            }
+            TO_WATCHED => if rd(SHARED, W_WATCHED) != 0 { tell_watched(host, icon) }
+            TO_UPDATE => {
+                let v = rd(SHARED, W_UPDATE)
+                if v != told { told = v; tell_update(host, icon, v) }
+            }
+            WM_TIMER => if m.wparam == parts { keep_running(settings) } else if check != 0 && m.wparam == check {
+                let _ = Win.kill_timer(0, check)
+                check = Win.set_timer(0, 0, HOUR_MS, 0)
+                run_self("--check")
+            }
+            TO_TRAY => {
+                let event = m.lparam & 0xFFFF
+                let pick: i32 = if event == LEFT_UP { 1 } else if event == NOTE_CLICKED { 2 } else if event == RIGHT_UP { tray_menu(host, settings.shares()) } else { 0 }
+                if pick == 1 { let _ = Win.shell_open(0, 0, wide(0, exe_path()), 0, 0, 1) }
+                if pick == 2 { run_self("--update") }
+                if pick == 3 { break }
+                if pick == 4 {
+                    if settings.is_main() { settings.share_this = false } else { settings.on = false }
+                    let _ = save_settings(settings)
+                    wr(SHARED, W_GEN, (rd(SHARED, W_GEN) + 1) & 0xFFFFFF)
+                    wake_window()
+                }
+            }
+            TO_QUIT => break
+            _ => {}
+        }
+    }
+    let _ = Win.tray(2, tray_data(host, icon))
+    wr(SHARED, W_WORKER, 0)
+    wake_window()
+    0
+}
+
+/// Starts the background copy unless it is running, and waits until it is ready.
+pub fn ensure_engine() -> bool needs { Win, std.Unsafe } {
+    let m = Win.open_mutex(0x100000, 0, wide(0, named(ENGINE_MUTEX)))
+    if m != 0 { let _ = Win.close(m); return true }
+    wr(SHARED, W_WORKER, 0)
+    run_self("--engine")
+    for _ in 0..150u64 { if rd(SHARED, W_WORKER) != 0 { return true }; Win.sleep(20) }
+    false
+}

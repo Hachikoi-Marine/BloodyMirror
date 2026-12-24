@@ -1,0 +1,233 @@
+/// The tunnel: checks the name and password, then encrypts everything after that.
+///
+/// The check is CPace (X25519): both sides mix the password into the key exchange, so a wrong
+/// password simply gives different keys. Nothing sent can be used to guess the password later, and
+/// someone who pretends to be the main PC learns nothing. `web/index.html` does the same in the
+/// browser, so any change here has to be made there too.
+///
+/// main PC -> other: "BM1" + 16 random bytes
+/// other -> main PC: public key (32), role (1), name length (1), name
+/// main PC -> other: public key (32)
+/// other -> main PC: proof (32)
+/// main PC -> other: proof (32), or one byte when refused
+/// After that every message is ChaCha20-Poly1305 with its own key and counter per direction.
+namespace bloodmirror
+
+pub const ROLE_DEVICE: u8 = 1
+pub const ROLE_VIEWER: u8 = 2
+pub const HELLO_LEN: u64 = 19
+pub const STRETCH: u32 = 100000
+
+// Field arithmetic modulo 2^255 - 19 on 16 limbs of 16 bits, without branches on the values.
+
+fn fe_small(n: i64) -> [i64; 16] { let r: [i64; 16] = [0; 16]; r[0] = n; r }
+
+fn fe_carry(mut o: [i64; 16]) {
+    for i in 0..16u64 {
+        o[i] = o[i] + 65536
+        let c = o[i] >> 16
+        if i < 15 { o[i + 1] = o[i + 1] + c - 1 } else { o[0] = o[0] + 38 * (c - 1) }
+        o[i] = o[i] - (c << 16)
+    }
+}
+
+fn fe_plus(a: [i64; 16], b: [i64; 16]) -> [i64; 16] { let r: [i64; 16] = [0; 16]; for i in 0..16u64 { r[i] = a[i] + b[i] }; r }
+fn fe_minus(a: [i64; 16], b: [i64; 16]) -> [i64; 16] { let r: [i64; 16] = [0; 16]; for i in 0..16u64 { r[i] = a[i] - b[i] }; r }
+
+fn fe_times(a: [i64; 16], b: [i64; 16]) -> [i64; 16] {
+    let t: [i64; 31] = [0; 31]
+    for i in 0..16u64 { for j in 0..16u64 { t[i + j] = t[i + j] + a[i] * b[j] } }
+    let r: [i64; 16] = [0; 16]
+    for i in 0..15u64 { r[i] = t[i] + 38 * t[i + 16] }
+    r[15] = t[15]
+    fe_carry(mut r)
+    fe_carry(mut r)
+    r
+}
+
+/// `a` to the power 2^255 - 21 when `invert`, or (p - 1) / 2 otherwise. Both exponents are public.
+fn fe_power(a: [i64; 16], invert: bool) -> [i64; 16] {
+    let r = a
+    // (p-1)/2 = 2^254 - 10: bits 253 down to 0, all set but 3 and 0. p-2: bits 254 to 0 but 4 and 2.
+    let top: u64 = if invert { 254 } else { 253 }
+    for step in 0..top {
+        let bit = top - 1 - step
+        r = fe_times(r, r)
+        let skip = if invert { bit == 4 || bit == 2 } else { bit == 3 || bit == 0 }
+        if !skip { r = fe_times(r, a) }
+    }
+    r
+}
+
+/// Takes `b` when `bit` is 1 and `a` when it is 0.
+fn fe_pick(a: [i64; 16], b: [i64; 16], bit: i64) -> [i64; 16] {
+    let r: [i64; 16] = [0; 16]
+    let mask = 0 - bit
+    for i in 0..16u64 { r[i] = a[i] ^ (mask & (a[i] ^ b[i])) }
+    r
+}
+
+fn fe_read(b: [u8]) -> [i64; 16] {
+    let r: [i64; 16] = [0; 16]
+    for i in 0..16u64 { r[i] = b[2 * i].to_i64() + (b[2 * i + 1].to_i64() << 8) }
+    r[15] = r[15] & 0x7fff
+    r
+}
+
+fn fe_bytes(a: [i64; 16]) -> [u8; 32] {
+    let t = a
+    fe_carry(mut t)
+    fe_carry(mut t)
+    fe_carry(mut t)
+    for _ in 0..2u64 {
+        let m: [i64; 16] = [0; 16]
+        m[0] = t[0] - 0xffed
+        for i in 1..15u64 {
+            m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1)
+            m[i - 1] = m[i - 1] & 0xffff
+        }
+        m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1)
+        let borrow = (m[15] >> 16) & 1
+        m[14] = m[14] & 0xffff
+        t = fe_pick(t, m, 1 - borrow)
+    }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..16u64 {
+        out[2 * i] = (t[i] & 0xff).to_u8()
+        out[2 * i + 1] = ((t[i] >> 8) & 0xff).to_u8()
+    }
+    out
+}
+
+/// Elligator 2 (RFC 9380, curve25519): turns any 32 bytes into a point nobody knows the logarithm of.
+pub fn map_to_curve(r: [u8]) -> [u8; 32] {
+    let one = fe_small(1)
+    let a = fe_small(486662)
+    let u = fe_read(r)
+    let d = fe_plus(one, fe_times(fe_small(2), fe_times(u, u)))
+    let v = fe_minus(fe_small(0), fe_times(a, fe_power(d, true)))
+    // v^3 + A v^2 + v is a square exactly when its (p-1)/2 power is not -1.
+    let e = fe_power(fe_times(v, fe_plus(fe_times(v, fe_plus(v, a)), one)), false)
+    let sign = fe_bytes(e)
+    // -1 is 0xec ff .. 7f; 0 and 1 have a zero second byte.
+    let not_square = (sign[1] & 1).to_i64()
+    fe_bytes(fe_pick(v, fe_minus(fe_minus(fe_small(0), a), v), not_square))
+}
+
+/// Names are plain so that every device types and compares them the same way.
+pub fn clean_name(name: str) -> str { std.text.lower(name.trim()) }
+
+pub fn name_problem(name: str) -> str {
+    let n = clean_name(name)
+    if n.is_empty() { return "Enter a name." }
+    if n.len() > 32 { return "Use at most 32 characters for the name." }
+    for i in 0..n.len() {
+        let c = n.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_' || c == '.'
+        if !ok { return "Use only letters A to Z, digits, spaces, dots and dashes in the name." }
+    }
+    ""
+}
+
+/// The password, stretched. This is what gets saved, so the password itself never is.
+pub fn password_key(name: str, password: str) -> Vec<u8> {
+    let salt = "BloodMirror/1:${clean_name(name)}"
+    std.crypto.pbkdf2_hmac_sha256(std.bytes.of_str(password), std.bytes.of_str(salt), STRETCH, 32) ?? []
+}
+
+fn sha(parts: std.bytes.Bytes) -> [u8; 32] { std.crypto.sha256(parts.view_of()) }
+
+fn base_point(key: [u8], sid: [u8]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("BloodMirror/1 base")
+    b.push_bytes(key)
+    b.push_bytes(sid)
+    map_to_curve(sha(b))
+}
+
+fn fixed32(b: [u8]) -> [u8; 32] requires b.len >= 32 {
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = b[i] }
+    out
+}
+
+/// One side's part of the exchange: the secret and the public key to send.
+@derive(Copy)
+pub struct Exchange { secret: [u8; 32], public: [u8; 32] }
+
+/// `random` has to be 32 fresh random bytes.
+pub fn Exchange.start(key: [u8], sid: [u8], random: [u8]) -> Exchange requires random.len >= 32 {
+    let secret = fixed32(random)
+    Exchange { secret, public: std.crypto.x25519(secret, base_point(key, sid)) }
+}
+
+/// The encrypted tunnel, seen from one side.
+@derive(Copy)
+pub struct Tunnel { send: [u8; 32], recv: [u8; 32], sent: u64 = 0, got: u64 = 0, my_proof: [u8; 32], their_proof: [u8; 32] }
+
+fn part(prk: [u8], label: str) -> [u8; 32] { std.crypto.hmac_sha256(prk, std.bytes.of_str(label)) }
+
+/// `.None` when the other side sent a key that would make the result predictable.
+pub fn Exchange.finish(x: Exchange, main_side: bool, sid: [u8], role: u8, name: str, theirs: [u8]) -> Option<Tunnel> requires theirs.len >= 32 {
+    let other = fixed32(theirs)
+    let shared = std.crypto.x25519(x.secret, other)
+    let any: u8 = 0
+    for i in 0..32u64 { any = any | shared[i] }
+    if any == 0 { return .None }
+    let (guest, host) = if main_side { (other, x.public) } else { (x.public, other) }
+    let t = std.bytes.Bytes.new()
+    t.push_str("BloodMirror/1 keys")
+    t.push_bytes(sid)
+    t.push_bytes(guest)
+    t.push_byte(role)
+    t.push_byte(name.len().to_u8())
+    t.push_str(name)
+    t.push_bytes(host)
+    let prk = std.crypto.hmac_sha256(sha(t), shared)
+    let (up, down) = (part(prk, "guest to main"), part(prk, "main to guest"))
+    let (gp, hp) = (part(prk, "guest proof"), part(prk, "main proof"))
+    .Some(if main_side { Tunnel { send: down, recv: up, my_proof: hp, their_proof: gp } }
+        else { Tunnel { send: up, recv: down, my_proof: gp, their_proof: hp } })
+}
+
+pub fn Tunnel.accepts(t: Tunnel, proof: [u8]) -> bool { proof.len == 32 && std.crypto.ct_eq(t.their_proof, proof) }
+
+fn nonce(n: u64) -> [u8; 12] {
+    let out: [u8; 12] = [0; 12]
+    for i in 0..8u64 { out[i] = ((n >> (8 * i)) & 0xff).to_u8() }
+    out
+}
+
+/// Appends the sealed message to `out`. It is 16 bytes longer than `plain`.
+pub fn Tunnel.seal(mut t: Tunnel, plain: [u8], mut out: std.bytes.Bytes) {
+    let n = nonce(t.sent)
+    t.sent += 1
+    std.crypto.chacha20_poly1305_seal(t.send, n, b"", plain, mut out) ?? ()
+}
+
+/// False when the message was changed, repeated, dropped or made by someone else.
+pub fn Tunnel.open(mut t: Tunnel, sealed: [u8], mut out: std.bytes.Bytes) -> bool {
+    let n = nonce(t.got)
+    t.got += 1
+    try { std.crypto.chacha20_poly1305_open(t.recv, n, b"", sealed, mut out)?; true } catch { std.crypto.AeadOpenError.BadTag | std.crypto.AeadOpenError.InputTooLong => false }
+}
+
+pub fn to_hex(b: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for i in 0..b.len { out.push_byte(digits.byte((b[i] >> 4).to_u64())); out.push_byte(digits.byte((b[i] & 15).to_u64())) }
+    out.to_str() ?? ""
+}
+
+/// Nothing when `s` isn't whole bytes in lowercase hex.
+pub fn from_hex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if s.len() % 2 != 0 { return out }
+    let high: u8 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let d = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return [] }
+        if i % 2 == 0 { high = d << 4 } else { out.push(high | d) }
+    }
+    out
+}

@@ -1,0 +1,181 @@
+/// Messages between the PCs and the browser, and the pieces every connection uses.
+namespace bloodmirror
+
+// Each message starts with one of these.
+pub const M_INFO: u8 = 1        // device: DeviceInfo as JSON
+pub const M_FRAME: u8 = 2       // device: number (4), then what Win.grab made
+pub const M_BLANK: u8 = 3       // device: Windows is showing nothing it can share
+pub const M_ACK: u8 = 10        // viewer: number (4)
+pub const M_MOVE: u8 = 11       // viewer: x, y (2 each), 0 to 65535 across the screen
+pub const M_BUTTON: u8 = 12     // viewer: which, down
+pub const M_WHEEL: u8 = 13      // viewer: up, right (2 each, signed)
+pub const M_KEY: u8 = 14        // viewer: scan code (2), down
+pub const M_TEXT: u8 = 15       // viewer: text to type
+pub const M_SCREEN: u8 = 16     // viewer: which screen
+pub const M_QUALITY: u8 = 17    // viewer: 20 to 95
+pub const M_LET_GO: u8 = 18     // viewer: release every key and button
+pub const M_LIST: u8 = 20       // hub: the devices as JSON
+pub const M_WATCH: u8 = 21      // viewer: device id (4)
+pub const M_UNWATCH: u8 = 22    // viewer
+pub const M_GONE: u8 = 23       // hub: 0 the device left, 1 someone else took over
+pub const M_START: u8 = 24      // hub: who is watching, as text
+pub const M_STOP: u8 = 25       // hub
+pub const M_PING: u8 = 30       // both ways, to notice lost connections
+
+pub const REFUSED_LOGIN: u8 = 1
+pub const REFUSED_WAIT: u8 = 2
+
+pub const MAX_FRAME: u64 = 32 * 1024 * 1024
+pub const NO_SOCKET: u64 = 0xFFFF_FFFF_FFFF_FFFF
+/// A socket is given up when it has been silent this long.
+pub const SILENCE_MS: u64 = 20000
+pub const PING_MS: u64 = 5000
+
+@derive(std.Json, Eq, Show)
+pub struct Screen { w: u32 = 0, h: u32 = 0 }
+@derive(std.Json, Eq, Show)
+pub struct DeviceInfo { name: str = "", screens: Vec<Screen> = [] }
+@derive(std.Json, Eq, Show)
+pub struct Listed { id: u32 = 0, name: str = "", this: bool = false, busy: bool = false, screens: Vec<Screen> = [] }
+
+pub fn u16_at(b: [u8], at: u64) -> u32 requires at + 2 <= b.len { b[at].to_u32() | (b[at + 1].to_u32() << 8) }
+pub fn i16_at(b: [u8], at: u64) -> i32 requires at + 2 <= b.len {
+    let v = u16_at(b, at).to_i64()
+    (if v >= 32768 { v - 65536 } else { v }).to_i32()
+}
+pub fn u32_at(b: [u8], at: u64) -> u32 requires at + 4 <= b.len { u16_at(b, at) | (u16_at(b, at + 2) << 16) }
+
+/// The tag used to look for a main PC, so its name isn't shouted across the network.
+pub fn name_tag(name: str) -> Vec<u8> {
+    let h = std.crypto.sha256(std.bytes.of_str("BloodMirror/1 find:${clean_name(name)}"))
+    h[0..16].to_vec()
+}
+
+pub fn ip_text(ip: u32) -> str { "${ip & 255}.${(ip >> 8) & 255}.${(ip >> 16) & 255}.${ip >> 24}" }
+
+/// Reads what has arrived into `rx`. False once the connection is gone.
+pub fn sock_fill(s: u64, mut rx: std.bytes.Bytes) -> bool needs { Win } {
+    let part: [u8; 65536] = [0; 65536]
+    for _ in 0..32u64 {
+        let n = Win.sock_recv(s, mut part, 0)
+        if n > 0 { rx.push_bytes(part[0..n.to_u64()]) } else { return n < 0 && Win.sock_error() == 10035 }
+        if n < 65536 { return true }
+    }
+    true
+}
+
+/// Sends as much as Windows takes now. False once the connection is gone.
+pub fn sock_drain(s: u64, mut tx: std.bytes.Bytes) -> bool needs { Win } {
+    let at: u64 = 0
+    let ok = true
+    while at < tx.len() {
+        let end = std.num.min(at + 262144, tx.len())
+        let n = Win.sock_send(s, tx.view_of()[at..end], 0)
+        if n <= 0 { ok = Win.sock_error() == 10035; break }
+        at += n.to_u64()
+    }
+    if at > 0 { tx.consume(at) }
+    ok
+}
+
+const POLL_AT: u64 = 0x0000_4D45_0000_0000 + 13 * 8192
+/// Entry `i` of the list for `Win.sock_poll`.
+pub fn poll_set(i: u64, s: u64, writing: bool) needs { std.Unsafe } {
+    poke64(POLL_AT + i * 16, s)
+    poke32(POLL_AT + i * 16 + 8, if writing { 0x0110 } else { 0x0100 })
+}
+pub fn poll_got(i: u64) -> bool needs { std.Unsafe } { (rd(POLL_AT + i * 16 + 8, 0) >> 16) != 0 }
+pub fn poll_wait(n: u64, ms: i32) needs { Win } { let _ = Win.sock_poll(POLL_AT, n.to_u32(), ms) }
+
+/// A sharing or viewing copy's connection to the main PC.
+pub struct Link { sock: u64, tunnel: Tunnel, rx: std.bytes.Bytes, tx: std.bytes.Bytes, heard: u64, pinged: u64 }
+
+pub enum Joined { In(Link), Refused(u8), Lost }
+
+/// Waits for `n` bytes, for at most `ms`.
+fn wait_for(s: u64, mut rx: std.bytes.Bytes, n: u64, ms: u64) -> bool needs { Win, std.Unsafe } {
+    let end = Win.ticks() + ms
+    while rx.len() < n {
+        if Win.ticks() > end { return false }
+        poll_set(0, s, false)
+        poll_wait(1, 100)
+        if poll_got(0) && !sock_fill(s, mut rx) { return rx.len() >= n }
+    }
+    true
+}
+
+/// Connects and proves the name and password.
+pub fn join(host: str, port: u32, name: str, key: [u8], role: u8) -> Joined needs { Win, std.Unsafe, std.sys.Random } {
+    let s = Win.dial(wide(8, host), port, 4000)
+    if s == NO_SOCKET { return .Lost }
+    let done = shake(s, clean_name(name), key, role)
+    if !(done is .In(_)) { let _ = Win.sock_close(s) }
+    done
+}
+
+fn shake(s: u64, name: str, key: [u8], role: u8) -> Joined needs { Win, std.Unsafe, std.sys.Random } {
+    let rx = std.bytes.Bytes.new()
+    let tx = std.bytes.Bytes.new()
+    tx.push_str("BMR1")
+    if !sock_drain(s, mut tx) { return .Lost }
+    if !wait_for(s, mut rx, HELLO_LEN, 5000) { return .Lost }
+    if rx.view_of()[0..3].to_vec() != std.bytes.of_str("BM1") { return .Lost }
+    let sid = rx.view_of()[3..19].to_vec()
+    rx.consume(HELLO_LEN)
+    let random = std.sys.Random.bytes(32) ?? return .Lost
+    let x = Exchange.start(key, sid, random)
+    tx.push_bytes(x.public)
+    tx.push_byte(role)
+    tx.push_byte(name.len().to_u8())
+    tx.push_str(name)
+    if !sock_drain(s, mut tx) { return .Lost }
+    // A single byte instead of a key means that the main PC isn't taking logins now.
+    if !wait_for(s, mut rx, 1, 5000) { return .Lost }
+    if !wait_for(s, mut rx, 32, 1500) { return if rx.len() == 1 { .Refused(rx.view_of()[0]) } else { .Lost } }
+    let .Some(t) = x.finish(false, sid, role, name, rx.view_of()[0..32]) else { return .Lost }
+    rx.consume(32)
+    tx.push_bytes(t.my_proof)
+    if !sock_drain(s, mut tx) { return .Lost }
+    if !wait_for(s, mut rx, 1, 5000) { return .Lost }
+    if !wait_for(s, mut rx, 32, 1500) { return if rx.len() == 1 { .Refused(rx.view_of()[0]) } else { .Lost } }
+    // The main PC has to know the password too, or this is somebody else's.
+    if !t.accepts(rx.view_of()[0..32]) { return .Refused(REFUSED_LOGIN) }
+    rx.consume(32)
+    let now = Win.ticks()
+    .In(Link { sock: s, tunnel: t, rx: move rx, tx: move tx, heard: now, pinged: now })
+}
+
+pub fn Link.send(mut l: Link, plain: [u8]) {
+    l.tx.push_u32_le((plain.len + 16).to_u32())
+    l.tunnel.seal(plain, mut l.tx)
+}
+
+/// Waits up to `ms` for something to read or for room to write. False once the connection is gone.
+pub fn Link.pump(mut l: Link, ms: i32) -> bool needs { Win, std.Unsafe } {
+    let now = Win.ticks()
+    if now - l.pinged > PING_MS { l.pinged = now; l.send([M_PING]) }
+    if l.tx.len() > 0 && !sock_drain(l.sock, mut l.tx) { return false }
+    poll_set(0, l.sock, l.tx.len() > 0)
+    poll_wait(1, ms)
+    if poll_got(0) {
+        let before = l.rx.len()
+        if !sock_fill(l.sock, mut l.rx) { return false }
+        if l.rx.len() > before { l.heard = Win.ticks() }
+    }
+    if l.tx.len() > 0 && !sock_drain(l.sock, mut l.tx) { return false }
+    Win.ticks() - l.heard < SILENCE_MS
+}
+
+pub enum Next { Message(std.bytes.Bytes), Nothing, Broken }
+
+/// The next whole message that has arrived.
+pub fn Link.next(mut l: Link) -> Next {
+    if l.rx.len() < 4 { return .Nothing }
+    let n = u32_at(l.rx, 0).to_u64()
+    if n < 17 || n > MAX_FRAME { return .Broken }
+    if l.rx.len() < 4 + n { return .Nothing }
+    let out = std.bytes.Bytes.new()
+    let ok = l.tunnel.open(l.rx.view_of()[4..4 + n], mut out)
+    l.rx.consume(4 + n)
+    if ok { .Message(move out) } else { .Broken }
+}

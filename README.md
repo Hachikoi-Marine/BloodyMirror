@@ -1,0 +1,62 @@
+# BloodMirror
+
+See and control your other PC, or this one from a browser. Written in [Blood](https://blood-lang.org).
+
+Install `BloodMirror-Setup.exe` on both PCs, then:
+
+1. **On the PC you control from:** choose **This is my main PC**, enter a name, click **Make one** for a password (or type your own) and click **Turn on**. If Windows asks about network access, allow private networks.
+2. **On the other PC:** choose **Join my main PC**, enter the same name and password and click **Connect**.
+3. **Back on the main PC:** the other PC appears in the list. Click **Open**.
+
+**From a browser or phone:** open the address shown on the main PC and log in with the same name and password. You can control the main PC there as well as every PC that joined. Turn off **Let this PC be seen and controlled too** if you don't want the main PC in the list. On a phone: tap to click, hold to right-click, drag with one finger, scroll with two.
+
+Whoever sits at a watched PC gets a notification and sees who is watching. The tray menu has **Stop sharing this screen**.
+
+## Good to know
+
+- **Away from home:** the other PC has to be able to reach the main PC. Forward TCP port 47600 on the main PC's router to the main PC, then enter your public address on the other PC. A VPN between the two works without that.
+- Windows doesn't let normal programs see or click administrator windows, the lock screen or the "Do you want to allow" prompt.
+- In the native window, Alt+Tab and the Windows key stay on your own PC. In a browser they reach the other PC only in full screen, in Chrome or Edge, on `http://localhost` or an `https` address.
+- One viewer per PC. A second one takes over from the first.
+- No sound, clipboard or file transfer.
+
+## Security
+
+- The password is never sent or saved. Both sides prove that they know it with CPace over X25519, so someone listening in can't try passwords against what they recorded, and a fake main PC is noticed. Everything after that is ChaCha20-Poly1305, with new keys for each connection.
+- Five wrong tries from one address mean a minute's wait.
+- What is saved is a key made from the password, readable only by your Windows account.
+- Blood's own cryptography is new and nobody has audited it. The results here match separate implementations, but that isn't an audit.
+- The web page itself arrives over plain `http`. The login and everything after it is encrypted, but someone who can change traffic on your network could change the page. Use the web app on networks you trust, or put `https` in front of it.
+
+## Build
+
+`pwsh -File build.ps1` checks, tests and builds. It needs Blood 0.0.22, LLVM and the Visual Studio C++ tools.
+
+`tools/install-test.ps1 -Exe BloodMirror-Setup.exe -Out <new folder>` installs, updates and removes it for real, in a folder of its own.
+
+`python tools/tunnel-test.py --exe BloodMirror-Setup.exe --out <new folder>` runs two copies on this PC and checks login, pictures, control and the limits on guessing.
+
+| File | What it does |
+|---|---|
+| `app/about.blood` | name, version, publisher and release address |
+| `app/window.blood` | the window |
+| `app/settings.blood` | the settings file |
+| `app/secure.blood` | the login and encryption |
+| `app/wire.blood`, `app/net.c` | messages, connecting, finding the main PC |
+| `app/hub.blood` | the main PC's side: logins, the web server, passing messages on |
+| `app/share.blood`, `app/screen.c` | taking pictures of the screen, mouse and keyboard |
+| `app/view.blood` | the window that shows the other PC |
+| `web/index.html` | the web app; its crypto has to match `app/secure.blood` |
+| `app/engine.blood` | the background copy and tray icon; starts the hub and sharing copies |
+| `app/install.blood`, `app/startup.blood`, `app/shortcut.c` | installing, removing, starting with Windows |
+| `app/update.blood`, `app/download.c` | finding and installing new releases |
+| `pkg/` | Blood's own UI library, v0.0.22 (MIT), with one line changed in `pkg/ui/win/shell_win.c` to show the icon |
+
+## Release
+
+1. Raise `VERSION` in `app/about.blood`, then build and test.
+2. Publish a GitHub release tagged like `v0.1.0`, with `BloodMirror-Setup.exe` attached under exactly that name.
+
+## Third-party parts
+
+See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

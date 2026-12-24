@@ -1,0 +1,14 @@
+/// What this app is called and who makes it. build.ps1 copies all of it into the program file, so
+/// this is the only place to change the version.
+namespace bloodmirror
+
+pub const VERSION: str = "0.1.0"
+pub const NAME: str = "BloodMirror"
+/// The program is FILE.exe, installed in a folder called FILE. Letters, digits and - only.
+pub const FILE: str = "BloodMirror"
+pub const TAGLINE: str = "See and control your other PC, or this one from a browser."
+pub const PUBLISHER: str = "@reality_ckr"
+/// Where releases are published, as owner/name. "" turns updates off.
+pub const REPO: str = ""
+/// True keeps a small copy in the tray after the window closes, and offers to start with Windows.
+pub const BACKGROUND: bool = true

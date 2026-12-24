@@ -1,0 +1,207 @@
+/// Updates: looks at the newest release on GitHub, says so when it is newer, and installs it when
+/// you agree. Every check is a separate short-lived process, so the engine stays small.
+namespace bloodmirror
+
+/// The file every release must have attached, under exactly this name.
+pub fn setup_file() -> str { "$FILE-Setup.exe" }
+const URL_SLOT: u64 = 8
+const FILE_SLOT: u64 = 9
+/// The download's state: 0 running, 1 finished, 2 failed.
+const STATUS: u64 = SCRATCH + 12 * 8192
+
+@derive(std.Json, Eq, Show)
+pub struct ReleaseFile { name: str, digest: Option<str> = .None }
+@derive(std.Json, Eq, Show)
+pub struct Release { tag_name: str, assets: Vec<ReleaseFile> }
+
+/// "v1.2.3" or "1.2.3" as one number that sorts by age. Anything else is `.None`.
+pub fn parse_version(text: str) -> Option<u32> {
+    let t = if text.starts_with("v") { text[1..text.len()].clone() } else { text.clone() }
+    let parts: Vec<u32> = [0]
+    let digits: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c == '.' {
+            if digits == 0 { return .None }
+            digits = 0
+            parts.push(0)
+        } else if c >= '0' && c <= '9' && digits < 3 {
+            digits += 1
+            let last = parts.len() - 1
+            parts[last] = parts[last] * 10 + (c - '0').to_u32()
+        } else { return .None }
+    }
+    if digits == 0 || parts.len() != 3 { return .None }
+    .Some(parts[0] * 1048576 + parts[1] * 1024 + parts[2])
+}
+
+pub fn version_text(v: u32) -> str { "${v / 1048576}.${v / 1024 % 1024}.${v % 1024}" }
+
+fn my_version() -> u32 { parse_version(VERSION) ?? 0 }
+
+/// The version worth offering, or 0.
+pub fn newer(v: u32) -> u32 { if v > my_version() { v } else { 0 } }
+
+/// The version and setup file fingerprint in GitHub's answer. `.None` when either is missing.
+pub fn read_release(text: str) -> Option<(u32, str)> {
+    let r = try { std.json.decode<Release>(text)? } catch { _ => return .None }
+    let .Some(version) = parse_version(r.tag_name) else { return .None }
+    for f in r.assets {
+        if f.name != setup_file() { continue }
+        if f.digest is .Some(d) {
+            if d.starts_with("sha256:") && d.len() == 71 { return .Some((version, d[7..71].clone())) }
+        }
+    }
+    .None
+}
+
+/// Tests point this at a folder of their own.
+fn test_feed() -> str needs { Win, std.Unsafe } {
+    if env_text("BLOODMIRROR_TEST").is_empty() { "" } else { env_text("BLOODMIRROR_TEST_FEED") }
+}
+
+fn latest() -> Option<(u32, str)> needs { std.sys.Fs, Win, std.Unsafe } {
+    let feed = test_feed()
+    if feed.is_empty() && REPO.is_empty() { return .None }
+    let url = if feed.is_empty() { "https://api.github.com/repos/$REPO/releases/latest" } else { "${feed}latest.json" }
+    let file = "${env_text("TEMP")}\\$FILE-check-${Win.ticks()}.json"
+    let ok = Win.download(wide(URL_SLOT, url), wide(FILE_SLOT, file)) != 0
+    let text = if ok { std.sys.Fs.read_text(file) ?? "" } else { "" }
+    let _ = std.sys.Fs.remove(file) ?? ()
+    read_release(text)
+}
+
+fn skipped_path() -> str needs { Win, std.Unsafe } { "${exe_dir()}skipped-update.txt" }
+
+/// Starts another copy of this program to do one job.
+pub fn run_self(what: str) needs { Win, std.Unsafe } {
+    let _ = Win.shell_open(0, 0, wide(0, exe_path()), wide(1, what), 0, 1)
+}
+
+/// Remembers the newest version where the window and the tray menu look for it.
+fn share_version(v: u32) needs { Win, std.Unsafe } {
+    wr(SHARED, W_UPDATE, v)
+    wake_window()
+}
+
+/// `--check`: tells the window and the engine about a newer version, then ends.
+pub fn run_check() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
+    let .Some(found) = latest() else { return 1 }
+    let v = newer(found.0)
+    share_version(v)
+    if v == 0 { return 0 }
+    let skipped = std.sys.Fs.read_text(skipped_path()) ?? ""
+    if rd(SHARED, W_UI) == 0 && skipped.trim() != version_text(v) {
+        let _ = Win.post_thread(rd(SHARED, W_WORKER), TO_UPDATE, 0, 0)
+    }
+    0
+}
+
+@c_fn("bloodmirror_download_thread")
+fn download_thread(_arg: u64) -> u32 {
+    provide { Win, std.Unsafe } {
+        let ok = Win.download(SCRATCH + URL_SLOT * 8192, SCRATCH + FILE_SLOT * 8192) != 0
+        poke32(STATUS, if ok { 1 } else { 2 })
+        0
+    }
+}
+
+struct Offer { version: u32, digest: str, file: str, busy: bool = false, done: bool = false, problem: str = "", logo_w: u64 = 0, logo_h: u64 = 0, logo: ui.ImageId = ui.ImageId.none() }
+enum Choice { Update, Later, News, Beat }
+
+fn draw_offer(s: Offer, mut v: ui.View<Choice>) {
+    let root = v.style(ui.Style { bg: .Some(rgb(PAPER_RGB)), pad: ui.Insets.all(28.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 20.0, align: .Center, style: root }) { mut v =>
+        logo_view(mut v, s.logo_w, s.logo_h, s.logo)
+        let line = if !s.problem.is_empty() { s.problem.clone() }
+            else if s.busy { "Downloading ${version_text(s.version)}..." }
+            else { "$NAME ${version_text(s.version)} is available. You have $VERSION." }
+        v.text("line", line, v.style(words(13.0, ui.FACE_REGULAR, MUTED_RGB)))
+        v.button_styled("news", "What's new", v.style(quiet()), .News)
+        if !s.busy {
+            v.row("foot", ui.Box { w: .Fixed(170.0), gap: 8.0, align: .Center }) { mut v =>
+                v.button_styled("later", "Later", v.style(quiet()), .Later)
+                v.button_styled("update", if s.problem.is_empty() { "Update" } else { "Try again" }, v.style(pill(true)), .Update)
+            }
+        }
+    }
+}
+
+/// Runs the downloaded setup file, but only if it is exactly the one GitHub lists.
+fn finish_download(mut s: Offer) needs { std.sys.Fs, Win, std.Unsafe } {
+    let status = std.ffi.MutPtr.from_raw<u32>(STATUS).read()
+    if status == 0 { return }
+    s.busy = false
+    if status == 2 { s.problem = "Couldn't download it. Check your connection."; return }
+    let bytes = std.sys.Fs.read(s.file) ?? []
+    if std.enc.hex_str(std.crypto.sha256(bytes)) != s.digest {
+        let _ = std.sys.Fs.remove(s.file) ?? ()
+        s.problem = "The download was damaged, so it wasn't installed."
+        return
+    }
+    if Win.shell_open(0, 0, wide(0, s.file), wide(1, "--install-now"), 0, 1) <= 32 {
+        s.problem = "Windows didn't allow the update to start."
+        return
+    }
+    s.done = true
+}
+
+fn update_window() -> u64 needs { Win, std.Unsafe } {
+    let title = named("$NAME update")
+    Win.find_window(0, 0, wide(4, "BloodUiWindowClass"), wide(5, title))
+}
+
+/// `--update`: offers the newest version.
+pub fn run_update() -> u8 needs { std.sys.Fs, Win, Callbacks, ui.WindowHost, std.Unsafe } {
+    let already = update_window()
+    if already != 0 { let _ = Win.set_foreground(already); return 0 }
+    let .Some(found) = latest() else { complain("Couldn't reach GitHub to look for an update. Try again later."); return 1 }
+    if newer(found.0) == 0 { complain("You have the newest version, $VERSION."); return 0 }
+    share_version(found.0)
+    let s = Offer { version: found.0, digest: found.1.clone(), file: "${env_text("TEMP")}\\$FILE-Update.exe" }
+    let title = named("$NAME update")
+    let r = ui.app.Runner.open<ui.app.Main, Choice>()
+    defer r.close()
+    let going = true
+    let loaded = false
+    while going && !s.done {
+        going = r.next(
+            mut s,
+            { s, mut sh =>
+                sh.window(ui.app.MAIN, title, 420.0, 420.0)
+                if s.busy { sh.every("beat", std.time.millis(200), .Beat) }
+            },
+            { _id, s, mut v => draw_offer(s, mut v) },
+            { mut s, move msg, mut _cmds => match move msg {
+                .Update => {
+                    // An even newer one may have come out while this window was open.
+                    if latest() is .Some(now) { if now.0 >= s.version { s.version = now.0; s.digest = now.1.clone(); share_version(now.0) } }
+                    let feed = test_feed()
+                    let from = if feed.is_empty() { "https://github.com/$REPO/releases/download/v${version_text(s.version)}/" } else { feed }
+                    let _ = wide(URL_SLOT, "$from${setup_file()}")
+                    let _ = wide(FILE_SLOT, s.file)
+                    poke32(STATUS, 0)
+                    s.problem = ""
+                    s.busy = Win.create_thread(0, 0, Callbacks.download_thread(), 0, 0, 0) != 0
+                }
+                .Later => {
+                    let _ = try { std.sys.write_text(skipped_path(), "${version_text(s.version)}\n")?; true } catch { std.sys.IoError { .. } => false }
+                    s.done = true
+                }
+                .News => { let _ = Win.shell_open(0, 0, wide(0, "https://github.com/$REPO/releases/tag/v${version_text(s.version)}"), 0, 0, 1) }
+                .Beat => if s.busy { finish_download(mut s) }
+            } },
+        )
+        if going && !loaded {
+            loaded = true
+            let logo = load_logo()
+            let id = ui.ImageId.none()
+            if logo.w > 0 { let _ = r.with_window(ui.app.MAIN) { mut sh => id = sh.upload_image(logo.pixels, logo.w, logo.h) } }
+            s.logo_w = logo.w
+            s.logo_h = logo.h
+            s.logo = id
+            r.invalidate_all()
+        }
+    }
+    0
+}

@@ -1,0 +1,182 @@
+/// Installing and removing. The program is its own installer: opened from anywhere but its
+/// installed folder, it offers to install itself.
+namespace bloodmirror
+
+fn uninstall_key() -> str needs { Win, std.Unsafe } { named("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\$FILE") }
+const WM_CLOSE: u32 = 0x0010
+
+fn install_dir() -> str needs { Win, std.Unsafe } { "${env_text("LOCALAPPDATA")}\\Programs\\$FILE\\" }
+fn installed_exe() -> str needs { Win, std.Unsafe } { "${install_dir()}$FILE.exe" }
+fn shortcut_path() -> str needs { Win, std.Unsafe } {
+    "${env_text("APPDATA")}\\Microsoft\\Windows\\Start Menu\\Programs\\$NAME.lnk"
+}
+
+/// True only for the installed copy.
+pub fn is_installed() -> bool needs { Win, std.Unsafe } { std.text.eq_ignore_ascii_case(exe_dir(), install_dir()) }
+
+/// True for the installed copy, and for one used in place, which has its settings beside it.
+pub fn at_home() -> bool needs { std.sys.Fs, Win, std.Unsafe } {
+    let dir = exe_dir()
+    std.text.eq_ignore_ascii_case(dir, install_dir()) || (std.sys.Fs.exists("${dir}settings.json") ?? false)
+}
+
+/// Closes every running copy and waits for them to be gone.
+fn stop_running() needs { Win, std.Unsafe } {
+    let window = our_window()
+    if window != 0 { let _ = Win.post(window, WM_CLOSE, 0, 0) }
+    let offer = update_window()
+    if offer != 0 { let _ = Win.post(offer, WM_CLOSE, 0, 0) }
+    let worker = rd(SHARED, W_WORKER)
+    if worker != 0 { let _ = Win.post_thread(worker, TO_QUIT, 0, 0) }
+    for _ in 0..150u64 {
+        // The hub and the sharing copy stop by themselves once the background copy is gone.
+        let busy = running(ENGINE_MUTEX) || running(HUB_MUTEX) || running(SHARE_MUTEX)
+        if !busy && our_window() == 0 && update_window() == 0 { return }
+        Win.sleep(20)
+    }
+}
+
+fn copy(from: str, to: str, keep: bool) -> bool needs { Win, std.Unsafe } {
+    Win.copy_file(wide(0, from), wide(1, to), if keep { 1 } else { 0 }) != 0
+}
+
+fn reg_text(name: str, text: str) needs { Win, std.Unsafe } {
+    let bytes = (std.sys.utf8_to_utf16_nul(text).len() * 2).to_u32()
+    let _ = Win.reg_set(CURRENT_USER, wide(0, uninstall_key()), wide(1, name), 1, wide(2, text), bytes)
+}
+
+/// Installs or updates. Returns what went wrong, or "".
+fn install(startup: bool) -> str needs { std.sys.Fs, Win, std.Unsafe } {
+    let dir = install_dir()
+    let exe = installed_exe()
+    let made = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+    if !made { return "Couldn't create $dir" }
+    stop_running()
+    // The old file stays locked for a moment after its program ends.
+    let copied = false
+    for _ in 0..120u64 {
+        if copy(exe_path(), exe, false) { copied = true; break }
+        Win.sleep(100)
+    }
+    if !copied { return "Couldn't copy $NAME into place. Close it, then try again." }
+    reg_text("DisplayName", NAME)
+    reg_text("DisplayIcon", exe)
+    reg_text("Publisher", PUBLISHER)
+    reg_text("DisplayVersion", VERSION)
+    reg_text("InstallLocation", dir)
+    reg_text("UninstallString", "\"$exe\" --uninstall")
+    let one = SCRATCH + 3 * 8192
+    poke32(one, 1)
+    let _ = Win.reg_set(CURRENT_USER, wide(0, uninstall_key()), wide(1, "NoModify"), 4, one, 4)
+    let _ = Win.reg_set(CURRENT_USER, wide(0, uninstall_key()), wide(1, "NoRepair"), 4, one, 4)
+    if !set_start_with_windows(exe, startup) { return "Installed, but Windows didn't allow the startup setting." }
+    if Win.shortcut(wide(0, shortcut_path()), wide(1, exe), wide(2, TAGLINE)) == 0 {
+        return "Installed, but Windows didn't allow the Start menu entry."
+    }
+    ""
+}
+
+pub fn run_uninstall() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
+    let dir = install_dir()
+    if !std.text.eq_ignore_ascii_case(exe_dir(), dir) { complain("This copy of $NAME isn't installed."); return 1 }
+    if Win.message_box(0, wide(1, "Remove $NAME and its settings?"), wide(2, named(NAME)), 0x24) != 6 { return 0 }
+    stop_running()
+    let _ = set_start_with_windows(installed_exe(), false)
+    let _ = Win.reg_delete_tree(CURRENT_USER, wide(0, uninstall_key()))
+    let _ = std.sys.Fs.remove(shortcut_path()) ?? ()
+    for f in own_files() { let _ = std.sys.Fs.remove("$dir$f") ?? () }
+    // A running program can't delete its own file, but it can move it out of the way.
+    let _ = std.sys.Fs.rename(installed_exe(), "${env_text("TEMP")}\\$FILE-removed-${Win.ticks()}.tmp") ?? ()
+    let _ = Win.remove_dir(wide(0, dir))
+    let _ = Win.message_box(0, wide(1, "$NAME has been removed."), wide(2, named(NAME)), 0x40)
+    0
+}
+
+struct Setup { startup: bool = true, update: bool = false, problem: str = "", logo_w: u64 = 0, logo_h: u64 = 0, logo: ui.ImageId = ui.ImageId.none(), done: bool = false }
+enum Step { Go, Startup }
+
+/// The picture build.ps1 puts inside the program: its width and height, then its pixels.
+pub struct Logo { w: u64 = 0, h: u64 = 0, pixels: Vec<u8> = [] }
+
+pub fn load_logo() -> Logo needs { Win, std.Unsafe } {
+    let res = Win.find_resource(0, 2, 10)
+    if res == 0 { return Logo {} }
+    let at = Win.lock_resource(Win.load_resource(0, res))
+    let w = std.ffi.MutPtr.from_raw<u32>(at).read().to_u64()
+    let h = std.ffi.MutPtr.from_raw<u32>(at + 4).read().to_u64()
+    if Win.resource_size(0, res).to_u64() != 8 + w * h * 4 { return Logo {} }
+    let p = std.ffi.Ptr.from_raw<u8>(at + 8)
+    let pixels: Vec<u8> = []
+    for i in 0..w * h * 4 { pixels.push(p.read_at(i)) }
+    Logo { w, h, pixels }
+}
+
+/// Shows the logo inside a 240 by 214 area, whatever its shape.
+pub fn logo_view<M>(mut v: ui.View<M>, w: u64, h: u64, id: ui.ImageId) {
+    let (fw, fh) = (w.to_f32(), h.to_f32())
+    let k: f32 = if w == 0 || h == 0 { 0.0 } else if 240.0 / fw < 214.0 / fh { 240.0 / fw } else { 214.0 / fh }
+    v.col("logo-area", ui.Box { h: .Fixed(214.0), align: .Center, justify: .Center }) { mut v =>
+        v.image("logo", ui.Size { w: fw * k, h: fh * k }, id)
+    }
+}
+
+fn draw_setup(s: Setup, mut v: ui.View<Step>) {
+    let root = v.style(ui.Style { bg: .Some(rgb(PAPER_RGB)), pad: ui.Insets.all(28.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 20.0, align: .Center, style: root }) { mut v =>
+        logo_view(mut v, s.logo_w, s.logo_h, s.logo)
+        let line = if !s.problem.is_empty() { s.problem.clone() }
+            else if s.update { "$NAME is already installed. Your settings are kept." }
+            else { TAGLINE }
+        v.text("line", line, v.style(words(13.0, ui.FACE_REGULAR, MUTED_RGB)))
+        if BACKGROUND {
+            v.col("startup", ui.Box { w: .Fixed(216.0) }) { mut v =>
+                ui.kit.switch_compact(mut v, "switch", "Start with Windows", s.startup, .Startup, .Dark)
+            }
+        }
+        v.button_styled("go", if s.update { "Update" } else { "Install" }, v.style(pill(true)), .Go)
+    }
+}
+
+/// `--install-now`: finishes an update you already agreed to.
+pub fn run_install_now() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
+    let exe = installed_exe()
+    let problem = install(starts_with_windows(exe))
+    if !problem.is_empty() { complain(problem); return 1 }
+    let _ = Win.shell_open(0, 0, wide(0, exe), 0, 0, 1)
+    0
+}
+
+pub fn run_setup() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
+    let exe = installed_exe()
+    let update = std.sys.Fs.exists(exe) ?? false
+    // On for a new install; an update keeps what you chose.
+    let s = Setup { update, startup: BACKGROUND && (!update || starts_with_windows(exe)) }
+    let title = named("Install $NAME")
+    let r = ui.app.Runner.open<ui.app.Main, Step>()
+    defer r.close()
+    let going = true
+    let loaded = false
+    while going && !s.done {
+        going = r.next(
+            mut s,
+            { _s, mut sh => sh.window(ui.app.MAIN, title, 420.0, 420.0) },
+            { _id, s, mut v => draw_setup(s, mut v) },
+            { mut s, move msg, mut _cmds => match move msg {
+                .Startup => { s.startup = !s.startup }
+                .Go => { s.problem = install(s.startup); s.done = s.problem.is_empty() }
+            } },
+        )
+        if going && !loaded {
+            loaded = true
+            let logo = load_logo()
+            let id = ui.ImageId.none()
+            if logo.w > 0 { let _ = r.with_window(ui.app.MAIN) { mut sh => id = sh.upload_image(logo.pixels, logo.w, logo.h) } }
+            s.logo_w = logo.w
+            s.logo_h = logo.h
+            s.logo = id
+            r.invalidate_all()
+        }
+    }
+    if s.done { let _ = Win.shell_open(0, 0, wide(0, exe), 0, 0, 1) }
+    0
+}

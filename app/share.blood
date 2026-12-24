@@ -1,0 +1,187 @@
+/// The side being watched: joins the main PC, sends pictures of the screen and does what the viewer
+/// asks. It tells the person at this PC whenever somebody starts watching.
+namespace bloodmirror
+
+pub const SHARE_MUTEX: str = "Local\\BloodMirrorShare"
+/// Tells the background copy that somebody started or stopped watching.
+pub const TO_WATCHED: u32 = 0x800A
+const GRAB_CAP: u64 = 32 * 1024 * 1024 - 64
+const SCREENS_AT: u64 = 0x0000_4D45_0000_0000 + 14 * 8192
+const FRAME_MS: u64 = 33
+
+fn status(text: str) needs { Win, std.Unsafe } {
+    if get_text(T_SHARE) != text { put_text(T_SHARE, text); wake_window() }
+}
+
+fn watched_by(who: str) needs { Win, std.Unsafe } {
+    put_text(T_WATCHER, who)
+    wr(SHARED, W_WATCHED, if who.is_empty() { 0 } else { 1 })
+    let _ = Win.post_thread(rd(SHARED, W_WORKER), TO_WATCHED, 0, 0)
+    wake_window()
+}
+
+/// Splits "host:port"; the port is optional.
+pub fn split_address(a: str, port: u32) -> (str, u32) {
+    let at = a.find(":") ?? return (a.trim(), port)
+    let p = std.num.parse_u64(a[at + 1..a.len()].trim()) ?? 0
+    (a[0..at].trim(), if p > 0 && p < 65536 { p.to_u32() } else { port })
+}
+
+/// Pauses, but notices within a quarter second when this copy should stop.
+fn rest(ms: u64, gen: u32) needs { Win, std.Unsafe } {
+    for _ in 0..ms / 250 { if !still_wanted(gen) { return }; Win.sleep(250) }
+}
+
+/// `--share`: what the background copy starts on every PC that offers its screen.
+pub fn run_share() -> u8 needs { std.sys.Fs, Win, std.Unsafe, std.sys.Random } {
+    let _ = Win.create_mutex(0, 1, wide(0, named(SHARE_MUTEX)))
+    if Win.last_error() == 183 { return 0 }
+    Win.dpi()
+    let gen = rd(SHARED, W_GEN)
+    let s = load_settings() ?? Settings {}
+    let key = open_key(s.key)
+    if !s.shares() { return 1 }
+    if key.len() != 32 { status("The saved password can't be read here. Set it again."); rest(30000, gen); return 1 }
+    let out = Win.valloc(0, GRAB_CAP, 0x3000, 4)
+    if out == 0 { return 1 }
+    status("Connecting...")
+    while still_wanted(gen) {
+        let (host, port) = split_address(s.address, s.port)
+        if s.is_main() { host = "127.0.0.1"; port = s.port }
+        if host.is_empty() {
+            let ip = Win.find_main(name_tag(s.name), s.port, 1500)
+            if ip == 0 { status("Looking for a main PC called ${s.name}..."); rest(1000, gen); continue }
+            host = ip_text(ip)
+        }
+        match join(host, port, s.name, key, ROLE_DEVICE) {
+            .In(link) => {
+                status("Connected to ${s.name}")
+                share_screen(mut link, gen, s.quality, out)
+                Win.let_go()
+                if rd(SHARED, W_WATCHED) != 0 { watched_by("") }
+                let _ = Win.sock_close(link.sock)
+                status("Connection lost. Trying again...")
+                rest(1000, gen)
+            }
+            .Refused(why) => {
+                status(if why == REFUSED_WAIT { "Too many wrong passwords. Trying again in a minute..." } else { "Wrong name or password." })
+                rest(65000, gen)
+            }
+            .Lost => { status("Can't reach the main PC at $host. Trying again..."); rest(3000, gen) }
+        }
+    }
+    status("")
+    0
+}
+
+fn screen_count() -> u64 needs { Win } { std.num.max(Win.screens(SCREENS_AT, 16), 0).to_u64() }
+/// x, y, width or height of screen `i`.
+fn screen_at(i: u64, what: u64) -> i32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(SCREENS_AT).read_at(i * 4 + what) }
+
+fn send_info(mut link: Link, n: u64) needs { Win, std.Unsafe } {
+    let list: Vec<Screen> = []
+    for i in 0..n { list.push(Screen { w: screen_at(i, 2).to_u32(), h: screen_at(i, 3).to_u32() }) }
+    let pc = env_text("COMPUTERNAME")
+    let m = std.bytes.Bytes.new()
+    m.push_byte(M_INFO)
+    m.push_str(std.json.encode<DeviceInfo>(DeviceInfo { name: if pc.is_empty() { "Unnamed PC" } else { move pc }, screens: move list }))
+    link.send(m)
+}
+
+fn share_screen(mut link: Link, gen: u32, first_quality: u32, out: u64) needs { Win, std.Unsafe } {
+    let screens = screen_count()
+    send_info(mut link, screens)
+    let (watched, whole, blank) = (false, true, false)
+    let screen: u64 = 0
+    let quality = std.num.clamp(first_quality, 20, 95).to_i32()
+    let (sent, seen) = (0u32, 0u32)
+    let (last, checked) = (0u64, Win.ticks())
+    while true {
+        let now = Win.ticks()
+        if now - checked > 250 {
+            checked = now
+            if !still_wanted(gen) { return }
+            let n = screen_count()
+            if n != screens { screens = n; send_info(mut link, n); whole = true }
+        }
+        // Two pictures on their way keep things moving; more would only add delay.
+        let ready = watched && sent - seen < 2 && link.tx.len() == 0
+        let due = last + FRAME_MS
+        let wait: i32 = if !ready { 200 } else if now >= due { 0 } else { (due - now).to_i32() }
+        if !link.pump(wait) { return }
+        while true {
+            match link.next() {
+                .Nothing => break
+                .Broken => return
+                .Message(m) => {
+                    let b = m.view_of()
+                    let n = b.len
+                    match b[0] {
+                        M_START => {
+                            // Somebody else may have been holding a key a moment ago.
+                            Win.let_go()
+                            watched = true; whole = true; blank = false; screen = 0
+                            sent = 0; seen = 0
+                            watched_by(m.to_str_range(1, n) ?? "someone")
+                        }
+                        M_STOP => { watched = false; Win.let_go(); watched_by("") }
+                        M_ACK => if n == 5 { let a = u32_at(b, 1); if a > seen && a <= sent { seen = a } }
+                        M_SCREEN => if n == 2 { screen = b[1].to_u64(); whole = true }
+                        M_QUALITY => if n == 2 { quality = std.num.clamp(b[1], 20, 95).to_i32(); whole = true }
+                        _ => if watched { obey(b, screen, screens) }
+                    }
+                }
+            }
+        }
+        if screen >= screens { screen = 0 }
+        if !watched || sent - seen >= 2 || link.tx.len() > 0 || Win.ticks() < last + FRAME_MS || screens == 0 { continue }
+        last = Win.ticks()
+        let n = Win.grab(screen_at(screen, 0), screen_at(screen, 1), screen_at(screen, 2), screen_at(screen, 3), quality, if whole { 1 } else { 0 }, out, GRAB_CAP.to_i32())
+        if n < 0 {
+            whole = true
+            if !blank { blank = true; link.send([M_BLANK]) }
+            last += 500
+            continue
+        }
+        if n == 0 { continue }
+        whole = false
+        blank = false
+        sent += 1
+        let m = std.bytes.Bytes.with_capacity(n.to_u64() + 5)
+        m.push_byte(M_FRAME)
+        m.push_u32_le(sent)
+        push_memory(mut m, out, n.to_u64())
+        link.send(m)
+    }
+}
+
+fn push_memory(mut m: std.bytes.Bytes, at: u64, n: u64) needs { std.Unsafe } {
+    let p = std.ffi.Ptr.from_raw<u64>(at)
+    let q = std.ffi.Ptr.from_raw<u8>(at)
+    for i in 0..n / 8 { m.push_u64_le(p.read_at(i)) }
+    for i in n / 8 * 8..n { m.push_byte(q.read_at(i)) }
+}
+
+/// Mouse and keyboard. Anything of the wrong size is ignored.
+fn obey(b: [u8], screen: u64, screens: u64) needs { Win, std.Unsafe } {
+    match b[0] {
+        M_MOVE => if b.len == 5 && screen < screens {
+            let x = u16_at(b, 1).to_i64() * (screen_at(screen, 2) - 1).to_i64() / 65535
+            let y = u16_at(b, 3).to_i64() * (screen_at(screen, 3) - 1).to_i64() / 65535
+            Win.point_at(screen_at(screen, 0) + x.to_i32(), screen_at(screen, 1) + y.to_i32())
+        }
+        M_BUTTON => if b.len == 3 { Win.button(b[1].to_i32(), if b[2] != 0 { 1 } else { 0 }) }
+        M_WHEEL => if b.len == 5 { Win.wheel(i16_at(b, 1), i16_at(b, 3)) }
+        M_KEY => if b.len == 4 { Win.key(u16_at(b, 1).to_i32(), if b[3] != 0 { 1 } else { 0 }) }
+        M_TEXT => {
+            let units = std.sys.utf8_to_utf16_nul(std.text.from_utf8_slice(b[1..b.len]) ?? "")
+            if units.len() > 1 && units.len() < 4096 {
+                let p = std.ffi.MutPtr.from_raw<u16>(SCRATCH + 8 * 8192)
+                for i in 0..units.len() { p.write_at(i, units[i]) }
+                Win.type_text(SCRATCH + 8 * 8192, (units.len() - 1).to_i32())
+            }
+        }
+        M_LET_GO => Win.let_go()
+        _ => {}
+    }
+}

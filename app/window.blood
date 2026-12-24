@@ -1,0 +1,242 @@
+/// The app's window. Replace the middle of `draw` with your own.
+namespace bloodmirror
+
+pub struct State {
+    settings: Settings, startup: bool = false, update: u32 = 0, problem: str = ""
+    password: str = "", edited: bool = false
+    /// What the background copies report.
+    hub: u32 = 0, share: str = "", watcher: str = "", devices: Vec<Listed> = [], lan: str = "", saved_name: str = ""
+}
+
+pub enum Msg { Main, Join, Name(str), Password(str), Address(str), Make, Go, Stop, ShareThis, Web, Open(u32), Startup, Update }
+
+const PAPER_RGB: u32 = 0x0F0F11
+const CARD_RGB: u32 = 0x18181B
+const LINE_RGB: u32 = 0x2A2A2F
+const INK_RGB: u32 = 0xF4F4F5
+const MUTED_RGB: u32 = 0xA1A1AA
+const ACCENT_RGB: u32 = 0xE5484D
+
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+fn words(size: f32, face: u8, color: u32) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) }
+}
+
+fn pill(on: bool) -> ui.Style {
+    ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), border_w: 1.0
+        bg: .Some(rgb(if on { ACCENT_RGB } else { CARD_RGB }))
+        hover_bg: .Some(rgb(if on { 0xEC5D5E } else { 0x232327 }))
+        border: .Some(rgb(if on { ACCENT_RGB } else { LINE_RGB }))
+        color: .Some(rgb(if on { 0xFFFFFF } else { INK_RGB }))
+    }
+}
+
+fn quiet() -> ui.Style {
+    ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        radius: 8.0, pad: ui.Insets.xy(12.0, 8.0)
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x232327)), color: .Some(rgb(MUTED_RGB))
+    }
+}
+
+/// An empty field shows its label, dimmed so that it never looks filled in.
+fn input(font: ui.Font, empty: bool) -> ui.Style {
+    ui.Style { font, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), border_w: 1.0, bg: .Some(rgb(0x111113)), border: .Some(rgb(LINE_RGB)), color: .Some(rgb(if empty { 0x71717A } else { INK_RGB })), caret_ink: .Some(rgb(INK_RGB)) }
+}
+
+fn wide_text(size: f32, color: u32) -> ui.Style { words(size, ui.FACE_REGULAR, color) }
+
+fn hub_line(s: State) -> str {
+    if !s.settings.on { return "Off" }
+    match s.hub {
+        1 => "On. In a browser on this network, open http://${s.lan}:${s.settings.port}"
+        2 => "Port ${s.settings.port} is used by another program, so $NAME can't start."
+        3 => "The saved password can't be read here. Type it again."
+        _ => "Starting..."
+    }
+}
+
+fn draw_main(s: State, mut v: ui.View<Msg>) {
+    let muted = v.style(wide_text(13.0, MUTED_RGB))
+    v.row("web", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.text("hub", hub_line(s), muted)
+        v.space()
+        if s.settings.on && s.hub == 1 { v.button_styled("browser", "Open web app", v.style(pill(false)), .Web) }
+    }
+    v.col("this", ui.Box { w: .Fixed(330.0) }) { mut v =>
+        ui.kit.switch_compact(mut v, "switch", "Let this PC be seen and controlled too", s.settings.share_this, .ShareThis, .Dark)
+    }
+    if s.settings.on && s.hub == 1 {
+        let card = v.style(ui.Style { bg: .Some(rgb(CARD_RGB)), radius: 10.0, pad: ui.Insets.xy(14.0, 10.0), border_w: 1.0, border: .Some(rgb(LINE_RGB)) })
+        let others: u64 = 0
+        for i in 0..s.devices.len() {
+            if s.devices[i].this { continue }
+            others += 1
+            let id = s.devices[i].id
+            v.row_ix(i, ui.Box { gap: 10.0, align: .Center, style: card }) { mut v =>
+                v.text("name", s.devices[i].name, v.style(words(14.0, ui.FACE_MEDIUM, INK_RGB)))
+                if s.devices[i].busy { v.text("busy", "being watched", v.style(wide_text(12.0, MUTED_RGB))) }
+                v.space()
+                v.button_styled("open", "Open", v.style(pill(true)), Msg.Open(id))
+            }
+        }
+        if others == 0 { v.text("none", "No other PC has joined yet. Install $NAME there and enter the same name and password.", muted) }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let muted = v.style(wide_text(13.0, MUTED_RGB))
+    let root = v.style(ui.Style { bg: .Some(rgb(PAPER_RGB)), pad: ui.Insets.all(28.0) })
+    let main = s.settings.is_main()
+    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("title", NAME, v.style(words(17.0, ui.FACE_SEMIBOLD, INK_RGB)))
+            v.space()
+            v.text("version", "v$VERSION", v.style(words(12.0, ui.FACE_REGULAR, 0x71717A)))
+            if s.update != 0 { v.button_styled("update", "Update to ${version_text(s.update)}", v.style(pill(true)), .Update) }
+        }
+        v.row("role", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.button_styled("main", "This is my main PC", v.style(pill(main)), .Main)
+            v.button_styled("join", "Join my main PC", v.style(pill(s.settings.role == "device")), .Join)
+        }
+        if s.settings.role.is_empty() {
+            v.text("help", "Pick the main PC on the one you control from. Pick Join on the one you want to see.", muted)
+        } else {
+            v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.field("name", "Name", s.settings.name, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.settings.name.is_empty())) }) { move t => Msg.Name(move t) }
+                v.field("password", if s.settings.key.is_empty() { "Password" } else { "Password saved. Type to change it" }, s.password, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.password.is_empty())) }) { move t => Msg.Password(move t) }
+                if main { v.button_styled("make", "Make one", v.style(quiet()), .Make) }
+            }
+            if !main {
+                v.field("address", "Address of the main PC (leave empty on the same network)", s.settings.address, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.settings.address.is_empty())) }) { move t => Msg.Address(move t) }
+            }
+            v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.button_styled("go", if !s.settings.on { if main { "Turn on" } else { "Connect" } } else { "Save changes" }, v.style(pill(!s.settings.on || s.edited)), .Go)
+                if s.settings.on { v.button_styled("stop", if main { "Turn off" } else { "Disconnect" }, v.style(pill(false)), .Stop) }
+                if !s.problem.is_empty() { v.text("problem", s.problem, v.style(wide_text(13.0, 0xFF8589))) }
+            }
+            if main { draw_main(s, mut v) }
+            else if s.settings.on { v.text("status", if s.share.is_empty() { "Starting..." } else { s.share.clone() }, muted) }
+        }
+        if !s.watcher.is_empty() { v.text("watched", "Your screen is being watched by ${s.watcher}.", v.style(words(13.0, ui.FACE_MEDIUM, 0xFF8589))) }
+        v.space()
+        if BACKGROUND {
+            v.col("startup", ui.Box { w: .Fixed(216.0) }) { mut v =>
+                ui.kit.switch_compact(mut v, "switch", "Start with Windows", s.startup, .Startup, .Dark)
+            }
+        }
+    }
+}
+
+pub fn our_window() -> u64 needs { Win, std.Unsafe } {
+    let title = named(NAME)
+    Win.find_window(0, 0, wide(4, "BloodUiWindowClass"), wide(5, title))
+}
+
+/// Saves, and has the background copies start over with the new settings.
+fn apply(mut s: State) needs { std.sys.Fs, Win, std.Unsafe } {
+    if !save_settings(s.settings) { s.problem = "Couldn't save. Move $NAME to a folder you can write to."; return }
+    s.edited = false
+    let _ = Win.post_thread(rd(SHARED, W_WORKER), TO_RELOAD, 0, 0)
+}
+
+/// 15 characters without lookalikes: about 74 bits.
+fn make_password() -> str needs { std.sys.Random } {
+    let set = "abcdefghjkmnpqrstuvwxyz23456789"
+    let out = std.bytes.Bytes.new()
+    for b in std.sys.Random.bytes(64) ?? [] {
+        // Skipping 248 and up keeps every character equally likely.
+        if b < 248 && out.len() < 17 {
+            if out.len() == 5 || out.len() == 11 { out.push_byte('-') }
+            out.push_byte(set.byte((b % 31).to_u64()))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn turn_on(mut s: State) needs { std.sys.Fs, Win, std.Unsafe } {
+    s.problem = name_problem(s.settings.name)
+    if !s.problem.is_empty() { return }
+    if !s.password.is_empty() {
+        if s.password.len() < 8 { s.problem = "Use at least 8 characters for the password."; return }
+        s.settings.key = lock_key(password_key(s.settings.name, s.password))
+        if s.settings.key.is_empty() { s.problem = "Windows couldn't protect the password."; return }
+        s.settings.on = true
+        // Kept in the field until the window closes, so it can be copied to the other PC.
+    } else if s.settings.key.is_empty() || s.edited_name() { s.problem = "Enter the password."; return }
+    else { s.settings.on = true }
+    s.saved_name = s.settings.name.clone()
+    apply(mut s)
+}
+
+/// The key is made from the name too, so a new name needs the password again.
+fn State.edited_name(s: State) -> bool { clean_name(s.saved_name) != clean_name(s.settings.name) }
+
+fn on(mut s: State, move msg: Msg) needs { std.sys.Fs, Win, std.Unsafe, std.sys.Random } {
+    match move msg {
+        .Main => if !s.settings.is_main() { s.settings.role = "main"; s.settings.on = false; s.problem = ""; apply(mut s) }
+        .Join => if s.settings.role != "device" { s.settings.role = "device"; s.settings.on = false; s.problem = ""; apply(mut s) }
+        .Name(t) => { s.settings.name = move t; s.edited = true }
+        .Password(t) => { s.password = move t; s.edited = true }
+        .Address(t) => { s.settings.address = move t; s.edited = true }
+        .Make => { s.password = make_password(); s.edited = true }
+        .Go => turn_on(mut s)
+        .Stop => { s.settings.on = false; s.problem = ""; apply(mut s) }
+        .ShareThis => { s.settings.share_this = !s.settings.share_this; if !s.edited { apply(mut s) } else { s.problem = "Press the button above to save this too." } }
+        .Web => { let _ = Win.shell_open(0, 0, wide(0, "http://127.0.0.1:${s.settings.port}/"), 0, 0, 1) }
+        .Open(id) => run_self("--view-$id")
+        .Startup => {
+            let ok = set_start_with_windows(exe_path(), !s.startup)
+            s.startup = starts_with_windows(exe_path())
+            s.problem = if ok { "" } else { "Windows didn't allow that change." }
+        }
+        .Update => run_self("--update")
+    }
+}
+
+pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe, std.sys.Random } {
+    let already = our_window()
+    if already != 0 { let _ = Win.set_foreground(already); return 0 }
+    let .Some(settings) = load_settings() else {
+        complain("There's a mistake in settings.json, so $NAME left it alone.\n\nFix it, or delete it to start fresh:\n${exe_dir()}settings.json")
+        return 1
+    }
+    let saved_name = settings.name.clone()
+    let s = State { settings: move settings, saved_name: move saved_name, lan: ip_text(Win.lan_address()), startup: starts_with_windows(exe_path()) }
+    if BACKGROUND && !ensure_engine() { s.problem = "The background part didn't start. Open $NAME again to retry." }
+    let seen: u32 = std.u32.MAX
+    wr(SHARED, W_UI, Win.thread_id())
+    if is_installed() { run_self("--check") }
+    let title = named(NAME)
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let going = true
+    while going {
+        // Pick up what other copies changed. They wake this loop with an empty message.
+        if rd(SHARED, W_SEQ) != seen {
+            seen = rd(SHARED, W_SEQ)
+            s.update = newer(rd(SHARED, W_UPDATE))
+            s.hub = rd(SHARED, W_HUB)
+            s.share = get_text(T_SHARE)
+            s.watcher = if rd(SHARED, W_WATCHED) != 0 { get_text(T_WATCHER) } else { "" }
+            s.devices = std.json.decode<Vec<Listed>>(get_text(T_DEVICES)) ?? []
+            // The tray can turn sharing off too.
+            if !s.edited { if load_settings() is .Some(fresh) { s.settings = fresh.clone() } }
+            r.invalidate_all()
+        }
+        going = r.next(
+            mut s,
+            { _s, mut sh => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard {
+                initial_size: ui.app.Size { w: 760.0, h: 520.0 }
+                min: .Some(ui.app.Size { w: 640.0, h: 440.0 })
+            } }) },
+            { _id, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut _cmds => on(mut s, move msg) },
+        )
+    }
+    wr(SHARED, W_UI, 0)
+    0
+}
