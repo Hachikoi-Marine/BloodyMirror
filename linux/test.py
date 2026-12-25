@@ -4,6 +4,7 @@ python3 linux/test.py PROGRAM OUT_FOLDER x11|kde
 
 x11: needs a DISPLAY, Tk and a U.S. keyboard. kde: needs a running Wayland desktop and wev.
 """
+from collections import Counter
 import io, json, os, pathlib, re, signal, socket, struct, subprocess, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
@@ -133,7 +134,9 @@ try:
             try:
                 while True: d.next()
             except (AssertionError, ConnectionError, OSError): pass
-        paper = spots((15, 15, 17), 4); right, top = max(x for x, _ in paper), min(y for _, y in paper)
+        paper = spots((15, 15, 17), 4); columns, rows = Counter(x for x, _ in paper), Counter(y for _, y in paper)
+        # Only whole columns and rows of it: an old pointer leaves a few dots behind.
+        right, top = max(x for x in columns if columns[x] > 200), min(y for y in rows if rows[y] > 300)
         point(d, right - 14, top - 14); settle(d, 1); click(d); settle(d, 3); picture.save(out / "closing.png")
         assert window.poll() is None; red = spots((0xE5, 0x48, 0x4D), 25); assert len(red) > 500, len(red); ok("its X asks before it closes anything")
         point(d, sum(x for x, _ in red) // len(red), sum(y for _, y in red) // len(red)); settle(d, 1); click(d); ends()
