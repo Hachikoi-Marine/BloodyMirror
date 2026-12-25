@@ -22,9 +22,58 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 2. Enter the name and password from the main PC and click **Connect**. If it isn't found by itself, type the main PC's address too.
 3. On Wayland your desktop asks which screens to share. Pick them and allow remote control. The desktop decides whether it asks again next time.
 
+If it says that your desktop doesn't offer screen sharing, see the [FAQ](#faq).
+
 It works on Wayland desktops that offer screen sharing with remote control, such as KDE Plasma and GNOME, and on X11. It keeps running after you close the window, until you log out or click **Disconnect**. Without a window: `--join NAME [ADDRESS]`, `--status` and `--stop`.
 
 Linux has no lock for saved passwords that every desktop shares, so the key made from the password is in `~/.config/bloodymirror/settings.json`, readable only by your account.
+
+## FAQ
+
+### Linux: "This desktop doesn't offer screen sharing"
+
+On Wayland, programs have to ask the desktop for the screen through a service called `xdg-desktop-portal`, which needs a second package made for your desktop.
+
+1. Install both. On Arch or CachyOS with KDE Plasma:
+   ```bash
+   sudo pacman -S --needed xdg-desktop-portal xdg-desktop-portal-kde
+   ```
+   On GNOME, use `xdg-desktop-portal-gnome` instead of the last one.
+2. Ask the service whether it offers screen sharing:
+   ```bash
+   busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.ScreenCast version
+   ```
+   A number above 0, such as `u 5`, means yes. `u 0` or an error means no, even if the packages are installed. That can happen when the service started before the desktop's part of it.
+3. If it says no, restart both parts in this order, then ask again. This is for KDE Plasma; on other desktops, log out and back in. It interrupts any other screen sharing that is going on.
+   ```bash
+   systemctl --user restart plasma-xdg-desktop-portal-kde && sleep 2 && systemctl --user restart xdg-desktop-portal
+   ```
+4. In BloodyMirror on that PC, click **Disconnect**, then **Connect**. Pick the screens and allow remote control when your desktop asks.
+
+Still nothing? Open an issue with the output of these:
+
+```bash
+echo $XDG_CURRENT_DESKTOP $XDG_SESSION_TYPE
+```
+```bash
+systemctl --user --no-pager status xdg-desktop-portal pipewire
+```
+
+### It says "Locked, or an administrator prompt is open", but it isn't
+
+If the other PC runs Linux, it hasn't shared its screen yet. Look at the line under the buttons in BloodyMirror on that PC. If your desktop is asking which screens to share, answer it. If sharing was refused, click **Connect** to be asked again. If screen sharing isn't offered, see above.
+
+On Windows, a program that is already running as administrator doesn't cause this. Only the lock screen and the "Do you want to allow" prompt do.
+
+### My phone or other PC can't connect
+
+- On the main PC, click **Let them in** if BloodyMirror says that Windows Firewall is keeping other devices out.
+- Type the main PC's address on the other PC. The main PC shows it, for example `192.168.1.20`. Finding it automatically doesn't work on every network.
+- Wi-Fi at 2.4 GHz and 5 GHz can reach each other when both come from the same router. A guest network usually can't reach the rest.
+
+### "Your screen is being watched"
+
+That is normal. Somebody who logged in with your name and password has that PC open.
 
 ## Good to know
 
