@@ -1,6 +1,6 @@
 Package {
     name: "bloodymirror"
-    version: "0.1.1"
+    version: "0.1.2"
     entry: "bloodymirror.main"
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }]
     ffi: Ffi {
