@@ -60,16 +60,25 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    container: { image: "archlinux:latest", options: "--privileged" }
     steps:
-      - run: pacman -Syu --noconfirm --needed kwin xdg-desktop-portal xdg-desktop-portal-kde pipewire wireplumber wev python-pillow python-cryptography mesa vulkan-swrast glib2 ttf-dejavu harfbuzz fontconfig libxtst git > /dev/null
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: BloodyMirror-x86_64.AppImage, path: build }
-      - name: Try it on Plasma
+      - name: A graphics device without a graphics card
         run: |
-          useradd -m tester; chmod +x build/*.AppImage; mkdir -p build/kde; chown -R tester build
-          su tester -c 'export APPIMAGE_EXTRACT_AND_RUN=1; ldd --version | head -1; timeout 240 dbus-run-session -- sh linux/kde-test.sh build/BloodyMirror-x86_64.AppImage build/kde'
+          sudo apt-get update -qq && sudo apt-get install -yqq "linux-modules-extra-$(uname -r)" > /dev/null
+          sudo modprobe vgem; ls -l /dev/dri; sudo chmod 666 /dev/dri/render*
+      - name: Try it on Plasma, in Arch Linux
+        run: |
+          chmod +x build/*.AppImage; mkdir -p build/kde
+          cat > build/in-arch.sh <<'S'
+          pacman -Syu --noconfirm --needed kwin xdg-desktop-portal xdg-desktop-portal-kde pipewire wireplumber wev python-pillow python-cryptography mesa vulkan-swrast glib2 ttf-dejavu harfbuzz fontconfig libxtst > /dev/null
+          useradd -m tester; chown -R tester build
+          su tester -c 'export APPIMAGE_EXTRACT_AND_RUN=1; timeout 240 dbus-run-session -- sh linux/kde-test.sh build/BloodyMirror-x86_64.AppImage build/kde'
+          S
+          docker run --rm --privileged -v "$PWD:/w" -w /w archlinux:latest sh build/in-arch.sh
+      - if: always()
+        run: sudo chown -R "$USER" build
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: kde, path: "build/kde/*.*", if-no-files-found: ignore }
