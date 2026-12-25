@@ -68,13 +68,14 @@ jobs:
         run: |
           find "/lib/modules/$(uname -r)" -name 'v[gk]*m*.ko*' | grep drm || true
           sudo modprobe vgem || sudo modprobe vkms || { sudo apt-get update -qq; apt-cache search "modules.*$(uname -r)"; exit 1; }
-          ls -l /dev/dri; sudo chmod 666 /dev/dri/*[0-9]
+          sudo udevadm settle; ls -l /dev/dri
       - name: Try it on Plasma, in Arch Linux
         run: |
           chmod +x build/*.AppImage; mkdir -p build/kde
           cat > build/in-arch.sh <<'S'
           pacman -Syu --noconfirm --needed kwin xdg-desktop-portal xdg-desktop-portal-kde pipewire wireplumber wev python-pillow python-cryptography mesa vulkan-swrast glib2 ttf-dejavu harfbuzz fontconfig libxtst > /dev/null
-          useradd -m tester; chown -R tester build
+          chmod 666 /dev/dri/*[0-9]; useradd -m tester; chown -R tester build
+          su tester -c 'test -w /dev/dri/renderD128' || { echo 'the graphics device is closed to the test'; exit 1; }
           su tester -c 'export APPIMAGE_EXTRACT_AND_RUN=1; timeout 240 dbus-run-session -- sh linux/kde-test.sh build/BloodyMirror-x86_64.AppImage build/kde'
           S
           docker run --rm --privileged -v "$PWD:/w" -w /w archlinux:latest sh build/in-arch.sh
