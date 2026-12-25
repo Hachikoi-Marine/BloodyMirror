@@ -66,8 +66,9 @@ jobs:
         with: { name: BloodyMirror-x86_64.AppImage, path: build }
       - name: A graphics device without a graphics card
         run: |
-          sudo apt-get update -qq && sudo apt-get install -yqq "linux-modules-extra-$(uname -r)" > /dev/null
-          sudo modprobe vgem; ls -l /dev/dri; sudo chmod 666 /dev/dri/render*
+          find "/lib/modules/$(uname -r)" -name 'v[gk]*m*.ko*' | grep drm || true
+          sudo modprobe vgem || sudo modprobe vkms || { sudo apt-get update -qq; apt-cache search "modules.*$(uname -r)"; exit 1; }
+          ls -l /dev/dri; sudo chmod 666 /dev/dri/*[0-9]
       - name: Try it on Plasma, in Arch Linux
         run: |
           chmod +x build/*.AppImage; mkdir -p build/kde
