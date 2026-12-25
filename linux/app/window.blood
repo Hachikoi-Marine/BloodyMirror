@@ -1,0 +1,92 @@
+/// The window on Linux. This PC can only join, so there is less to it than on Windows.
+namespace bloodymirror
+
+pub struct State { settings: Settings, password: str = "", saved_name: str = "", line: str = "", watcher: str = "", problem: str = "", refused: bool = false, edited: bool = false }
+
+pub enum Msg { Name(str), Password(str), Address(str), Go, Stop }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let muted = v.style(wide_text(13.0, MUTED_RGB))
+    let root = v.style(ui.Style { bg: .Some(rgb(PAPER_RGB)), pad: ui.Insets.all(28.0) })
+    let font = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("title", NAME, v.style(words(17.0, ui.FACE_SEMIBOLD, INK_RGB)))
+            v.space()
+            v.text("version", "v$VERSION", v.style(words(12.0, ui.FACE_REGULAR, 0x71717A)))
+        }
+        v.text("help", "Lets your main PC see and control this one. Use the name and password from there.", muted)
+        v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.field("name", "Name", s.settings.name, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.settings.name.is_empty())) }) { move t => Msg.Name(move t) }
+            v.field("password", if s.settings.key.is_empty() { "Password" } else { "Password saved. Type to change it" }, s.password, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.password.is_empty())) }) { move t => Msg.Password(move t) }
+        }
+        v.field("address", "Address of the main PC (leave empty on the same network)", s.settings.address, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.settings.address.is_empty())) }) { move t => Msg.Address(move t) }
+        v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let again = !s.settings.on || s.refused
+            v.button_styled("go", if again { "Connect" } else { "Save changes" }, v.style(pill(again || s.edited)), .Go)
+            if s.settings.on { v.button_styled("stop", "Disconnect", v.style(pill(false)), .Stop) }
+            if !s.problem.is_empty() { v.text("problem", s.problem, v.style(wide_text(13.0, 0xFF8589))) }
+        }
+        v.text("status", s.line, muted)
+        if !s.watcher.is_empty() { v.text("watched", "Your screen is being watched by ${s.watcher}.", v.style(words(13.0, ui.FACE_MEDIUM, 0xFF8589))) }
+        v.space()
+        v.text("after", "It keeps running after you close this window, until you log out or click Disconnect.", v.style(wide_text(12.0, 0x71717A)))
+    }
+}
+
+fn on(mut s: State, move msg: Msg) needs { std.sys.Fs, Win, std.Unsafe } {
+    match move msg {
+        .Name(t) => { s.settings.name = move t; s.edited = true }
+        .Password(t) => { s.password = move t; s.edited = true }
+        .Address(t) => { s.settings.address = move t; s.edited = true }
+        .Go => {
+            s.problem = connect(mut s.settings, s.password, clean_name(s.saved_name) != clean_name(s.settings.name))
+            if s.problem.is_empty() { s.saved_name = s.settings.name.clone(); s.edited = false; s.password = "" }
+        }
+        .Stop => {
+            s.settings.on = false
+            s.problem = if save_settings(s.settings) { "" } else { "Couldn't save the settings." }
+            let _ = restart_sharing(s.settings)
+        }
+    }
+}
+
+pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
+    let .Some(settings) = load_settings() else {
+        say("There's a mistake in ${exe_dir()}settings.json. Fix it, or delete it to start fresh.")
+        return 1
+    }
+    let saved_name = settings.name.clone()
+    let s = State { settings: move settings, saved_name: move saved_name }
+    if s.settings.shares() && !running(SHARE_MUTEX) { let _ = restart_sharing(s.settings) }
+    let title = named(NAME)
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    // Look now and then at what the sharing copy reports.
+    r.set_idle_wait_ms(300)
+    let going = true
+    while going {
+        let line = status_line(s.settings)
+        let watcher = if rd(SHARED, W_WATCHED) != 0 && running(SHARE_MUTEX) { get_text(T_WATCHER) } else { "" }
+        if line != s.line || watcher != s.watcher {
+            s.line = move line
+            s.watcher = move watcher
+            s.refused = rd(SHARED, W_SCREEN) == 3
+            r.invalidate_all()
+        }
+        going = r.next(
+            mut s,
+            { _s, mut sh => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard {
+                initial_size: ui.app.Size { w: 720.0, h: 420.0 }
+                min: .Some(ui.app.Size { w: 560.0, h: 380.0 })
+            } }) },
+            { _id, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut _cmds => on(mut s, move msg) },
+        )
+        if r.open_error_count() > 0 {
+            say("Couldn't open a window here (it needs Vulkan). You can also use the terminal:\n\n$HELP")
+            return 1
+        }
+    }
+    0
+}

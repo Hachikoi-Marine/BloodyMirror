@@ -1,0 +1,72 @@
+/// BloodyMirror on Linux: joins a main PC, so that this one can be seen and controlled from there.
+namespace bloodymirror
+
+const HELP: str = "BloodyMirror
+
+  (nothing)              open the window
+  --join NAME [ADDRESS]  connect to the main PC with this name; asks for the password
+  --stop                 disconnect
+  --status               what it is doing now
+  --version"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Win, ui.WindowHost, std.Unsafe } {
+        if !map_blocks() { return 2 }
+        let args = std.os.args()
+        let what = if args.len() > 0 { args[0].clone() } else { "" }
+        match what {
+            "" => run_window()
+            "--share" => run_share()
+            "--join" => if args.len() < 2 { say(HELP); 1 } else { run_join(args[1], if args.len() > 2 { args[2].clone() } else { "" }) }
+            "--stop" => {
+                let s = load_settings() ?? Settings {}
+                s.on = false
+                let ok = save_settings(s) && restart_sharing(s)
+                if ok { 0 } else { 1 }
+            }
+            "--status" => { say(status_line(load_settings() ?? Settings {})); 0 }
+            "--version" => { say("$NAME $VERSION"); 0 }
+            _ => { say(HELP); 1 }
+        }
+    }
+}
+
+fn say(text: str) needs { Win, std.Unsafe } { Win.say(wide(0, text)) }
+
+fn run_join(name: str, address: str) -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
+    let n = Win.ask_password(SCRATCH + 9 * 8192, 1000)
+    let s = load_settings() ?? Settings {}
+    s.name = name.clone()
+    s.address = address.clone()
+    let problem = connect(mut s, read_text(SCRATCH + 9 * 8192, n), true)
+    if !problem.is_empty() { say(problem); return 1 }
+    say("Connecting in the background. --status shows how it goes.")
+    0
+}
+
+/// Saves and starts sharing. Returns what is wrong, or "".
+pub fn connect(mut s: Settings, password: str, new_name: bool) -> str needs { std.sys.Fs, Win, std.Unsafe } {
+    let wrong = name_problem(s.name)
+    if !wrong.is_empty() { return wrong }
+    if !password.is_empty() { s.key = lock_key(password_key(s.name, password)) }
+    // The key is made from the name too, so a new name needs the password again.
+    else if s.key.is_empty() || new_name { return "Enter the password." }
+    s.role = "device"
+    s.on = true
+    if !save_settings(s) { return "Couldn't save the settings in ${exe_dir()}" }
+    if restart_sharing(s) { "" } else { "The background part didn't start." }
+}
+
+pub fn status_line(s: Settings) -> str needs { Win, std.Unsafe } {
+    if !s.on { return "Not connected." }
+    if !running(SHARE_MUTEX) { return "Not running." }
+    let net = get_text(T_SHARE)
+    let screen = match rd(SHARED, W_SCREEN) {
+        1 => "Your desktop is asking which screens to share. Pick them and allow remote control."
+        3 => "Sharing this screen was refused or stopped. Click Connect to be asked again."
+        4 => "This desktop doesn't offer screen sharing. Install its xdg-desktop-portal package."
+        5 => "This desktop shares the screen, but doesn't let the mouse and keyboard be controlled."
+        _ => ""
+    }
+    if screen.is_empty() { net } else { "$net. $screen" }
+}

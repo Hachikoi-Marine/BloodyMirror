@@ -241,7 +241,7 @@ function message(m) {
   const kind = m[0]
   if (kind === 20) { list = JSON.parse(dec.decode(m.subarray(1))); drawList() }
   else if (kind === 2 && watching) queue = queue.then(() => picture(m)).catch(() => ws.close())
-  else if (kind === 3) note('Nothing to show: that PC is locked, or an administrator prompt is open.')
+  else if (kind === 3) note('Nothing to show: that PC is locked, an administrator prompt is open, or somebody there still has to allow it.')
   else if (kind === 23) { leave(); $('gone').textContent = m[1] === 1 ? 'Someone else is now viewing that PC.' : 'That PC disconnected.'; show('pick') }
 }
 function drawList() {

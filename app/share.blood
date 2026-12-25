@@ -134,6 +134,8 @@ fn share_screen(mut link: Link, gen: u32, first_quality: u32, out: u64) needs { 
             }
         }
         if screen >= screens { screen = 0 }
+        // On Linux somebody at that PC may still have to allow it.
+        if watched && screens == 0 && !blank { blank = true; whole = true; link.send([M_BLANK]) }
         if !watched || sent - seen >= 2 || link.tx.len() > 0 || Win.ticks() < last + FRAME_MS || screens == 0 { continue }
         last = Win.ticks()
         let n = Win.grab(screen_at(screen, 0), screen_at(screen, 1), screen_at(screen, 2), screen_at(screen, 3), quality, if whole { 1 } else { 0 }, out, GRAB_CAP.to_i32())

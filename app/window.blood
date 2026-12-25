@@ -12,45 +12,6 @@ pub struct State {
 
 pub enum Msg { Main, Join, Name(str), Password(str), Address(str), Make, Go, Stop, ShareThis, Web, Open(u32), LetIn, Update }
 
-const PAPER_RGB: u32 = 0x0F0F11
-const CARD_RGB: u32 = 0x18181B
-const LINE_RGB: u32 = 0x2A2A2F
-const INK_RGB: u32 = 0xF4F4F5
-const MUTED_RGB: u32 = 0xA1A1AA
-const ACCENT_RGB: u32 = 0xE5484D
-
-fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
-
-fn words(size: f32, face: u8, color: u32) -> ui.Style {
-    ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) }
-}
-
-fn pill(on: bool) -> ui.Style {
-    ui.Style {
-        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
-        radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), border_w: 1.0
-        bg: .Some(rgb(if on { ACCENT_RGB } else { CARD_RGB }))
-        hover_bg: .Some(rgb(if on { 0xEC5D5E } else { 0x232327 }))
-        border: .Some(rgb(if on { ACCENT_RGB } else { LINE_RGB }))
-        color: .Some(rgb(if on { 0xFFFFFF } else { INK_RGB }))
-    }
-}
-
-fn quiet() -> ui.Style {
-    ui.Style {
-        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
-        radius: 8.0, pad: ui.Insets.xy(12.0, 8.0)
-        bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x232327)), color: .Some(rgb(MUTED_RGB))
-    }
-}
-
-/// An empty field shows its label, dimmed so that it never looks filled in.
-fn input(font: ui.Font, empty: bool) -> ui.Style {
-    ui.Style { font, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), border_w: 1.0, bg: .Some(rgb(0x111113)), border: .Some(rgb(LINE_RGB)), color: .Some(rgb(if empty { 0x71717A } else { INK_RGB })), caret_ink: .Some(rgb(INK_RGB)) }
-}
-
-fn wide_text(size: f32, color: u32) -> ui.Style { words(size, ui.FACE_REGULAR, color) }
-
 fn hub_line(s: State) -> str {
     if !s.settings.on { return "Off" }
     match s.hub {

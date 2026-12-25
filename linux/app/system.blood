@@ -1,0 +1,118 @@
+/// The Linux side of `Win`: the same names the shared code uses on Windows, done by system.c and
+/// screen.c. Strings are passed as UTF-8 here.
+namespace bloodymirror
+
+pub extern service Win {
+    fn valloc(at: u64, size: u64, kind: u32, prot: u32) -> u64 = "bm_memory"
+    fn share_block(name: u64, at: u64, size: u64) -> i32 = "bm_share_block"
+    fn create_mutex(sec: u64, own: i32, name: u64) -> u64 = "bm_claim"
+    fn last_error() -> u32 = "bm_last_error"
+    fn is_running(name: u64) -> i32 = "bm_running"
+    fn start(arg: u64) -> i32 = "bm_start"
+    fn sleep(ms: u32) = "bm_sleep"
+    fn ticks() -> u64 = "bm_ticks"
+    fn env(name: u64, out: u64, cap: u32) -> i32 = "bm_env"
+    fn host_name(out: u64, cap: u32) -> i32 = "bm_host_name"
+    fn config_dir(out: u64, cap: u32) -> i32 = "bm_config_dir"
+    fn ask_password(out: u64, cap: u32) -> i32 = "bm_ask_password"
+    fn say(text: u64) = "bm_say"
+    fn post_thread(tid: u32, msg: u32, w: u64, l: u64) -> i32 = "bm_tell"
+    fn protect(bytes: [u8], out: u64, cap: i32, open: i32) -> i32 = "bm_protect"
+    fn sock_recv(s: u64, mut into: [u8], flags: i32) -> i32 = "bm_recv"
+    fn sock_send(s: u64, bytes: [u8], flags: i32) -> i32 = "bm_send"
+    fn sock_error() -> i32 = "bm_sock_error"
+    fn sock_poll(list: u64, n: u32, ms: i32) -> i32 = "bm_poll"
+    fn sock_close(s: u64) -> i32 = "bm_close"
+    fn dial(host: u64, port: u32, ms: i32) -> u64 = "bm_dial"
+    fn find_main(tag: [u8], port: u32, ms: i32) -> u32 = "bm_find"
+    fn dpi() = "bm_desktop"
+    fn screens(out: u64, cap: i32) -> i32 = "bm_screens"
+    fn grab(x: i32, y: i32, w: i32, h: i32, quality: i32, whole: i32, out: u64, cap: i32) -> i32 = "bm_grab"
+    fn key(scan: i32, down: i32) = "bm_key"
+    fn type_text(text: u64, units: i32) = "bm_type"
+    fn point_at(x: i32, y: i32) = "bm_move"
+    fn button(b: i32, down: i32) = "bm_button"
+    fn wheel(dy: i32, dx: i32) = "bm_wheel"
+    fn let_go() = "bm_let_go"
+}
+
+// The shared words, as in app/win32.blood. screen.c knows some of these numbers too.
+pub const W_WORKER: u64 = 1
+pub const W_SEQ: u64 = 3
+pub const W_GEN: u64 = 16
+pub const W_WATCHED: u64 = 17
+/// How far taking pictures got: 0 not started, 1 waiting for an answer, 2 ready, 3 refused or
+/// stopped, 4 this desktop can't, 5 pictures but no mouse and keyboard.
+pub const W_SCREEN: u64 = 20
+pub const T_SHARE: u64 = 4096
+pub const T_WATCHER: u64 = 5120
+pub const BLOCK_BYTES: u64 = 32768
+pub const SHARED: u64 = 0x0000_4D44_0000_0000
+pub const SCRATCH: u64 = 0x0000_4D45_0000_0000
+const SLOT: u64 = 8192
+
+pub fn rd(b: u64, i: u64) -> u32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(b).read_at(i) }
+pub fn wr(b: u64, i: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(b).write_at(i, v) }
+pub fn poke32(at: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).write(v) }
+pub fn poke64(at: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(v) }
+
+/// Writes `s` with a zero after it into scratch slot `n` (0 to 11) and returns its address.
+pub fn wide(n: u64, s: str) -> u64 needs { std.Unsafe } {
+    let at = SCRATCH + n * SLOT
+    let p = std.ffi.MutPtr.from_raw<u8>(at)
+    let len = std.num.min(s.len(), SLOT - 1)
+    for i in 0..len { p.write_at(i, s.byte(i)) }
+    p.write_at(len, 0)
+    at
+}
+
+fn read_text(at: u64, n: i32) -> str needs { std.Unsafe } {
+    let p = std.ffi.MutPtr.from_raw<u8>(at)
+    let b = std.bytes.Bytes.new()
+    for i in 0..std.num.max(n, 0).to_u64() { b.push_byte(p.read_at(i)) }
+    b.to_str() ?? ""
+}
+
+pub fn map_blocks() -> bool needs { Win, std.Unsafe } {
+    if Win.valloc(SCRATCH, SLOT * 16, 0x3000, 4) != SCRATCH { return false }
+    Win.share_block(wide(0, named("${FILE}Block")), SHARED, BLOCK_BYTES) != 0
+}
+
+/// Shared code asks for this PC's name the way Windows gives it.
+pub fn env_text(name: str) -> str needs { Win, std.Unsafe } {
+    let at = SCRATCH + 11 * SLOT
+    read_text(at, if name == "COMPUTERNAME" { Win.host_name(at, 4000) } else { Win.env(wide(10, name), at, 4000) })
+}
+
+/// Test runs get names of their own, so they never touch the copy in use.
+pub fn named(s: str) -> str needs { Win, std.Unsafe } {
+    let run = env_text("BLOODYMIRROR_TEST")
+    if run.is_empty() { s.clone() } else { "$s Test $run" }
+}
+
+/// Where the settings are: ~/.config/bloodymirror/
+pub fn exe_dir() -> str needs { Win, std.Unsafe } { read_text(SCRATCH + 11 * SLOT, Win.config_dir(SCRATCH + 11 * SLOT, 4000)) }
+
+pub fn put_text(at: u64, s: str) needs { std.Unsafe } {
+    let b = if s.len() > 1000 { s[0..s.floor_char_boundary(1000)].clone() } else { s.clone() }
+    let p = std.ffi.MutPtr.from_raw<u8>(SHARED + at + 4)
+    wr(SHARED + at, 0, 0)
+    for i in 0..b.len() { p.write_at(i, b.byte(i)) }
+    wr(SHARED + at, 0, b.len().to_u32())
+}
+pub fn get_text(at: u64) -> str needs { std.Unsafe } { read_text(SHARED + at + 4, std.num.min(rd(SHARED + at, 0), 1000).to_i32()) }
+
+fn running(name: str) -> bool needs { Win, std.Unsafe } { Win.is_running(wide(0, named(name))) != 0 }
+fn wake_window() needs { std.Unsafe } { wr(SHARED, W_SEQ, (rd(SHARED, W_SEQ) + 1) & 0xFFFFFF) }
+/// The sharing copy stops by itself once the settings it started with are out of date.
+fn still_wanted(gen: u32) -> bool needs { std.Unsafe } { rd(SHARED, W_GEN) == gen }
+
+/// Has the sharing copy start over with the settings on disk, if they ask for one.
+pub fn restart_sharing(s: Settings) -> bool needs { Win, std.Unsafe } {
+    wr(SHARED, W_GEN, (rd(SHARED, W_GEN) + 1) & 0xFFFFFF)
+    wr(SHARED, W_SCREEN, 0)
+    wr(SHARED, W_WATCHED, 0)
+    put_text(T_SHARE, "")
+    wake_window()
+    !s.shares() || Win.start(wide(0, "--share")) != 0
+}

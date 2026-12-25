@@ -4,29 +4,13 @@ python tools/tunnel-test.py --exe BloodyMirror-Setup.exe --out NEW_FOLDER
 
 Needs Python with the cryptography package. Everything stays on 127.0.0.1. The pointer moves for a moment.
 """
-import argparse, ctypes, hashlib, hmac, json, os, pathlib, shutil, socket, struct, subprocess, sys, time
+import argparse, ctypes, json, os, pathlib, shutil, socket, struct, subprocess, time
 from ctypes import wintypes
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from peer import H, M, ell, frame, stretch, x25519
 
-P = 2**255 - 19; A = 486662; PORT = 47655
+PORT = 47655
 NAME, PASSWORD = "Test Room", "correct horse battery"
-def ell(r):
-    r = int.from_bytes(r, "little") & (2**255 - 1); v = -A * pow(1 + 2*r*r, -1, P) % P
-    return ((-A - v) % P if pow(v**3 + A*v*v + v, (P-1)//2, P) == P-1 else v).to_bytes(32, "little")
-def x25519(k, u):
-    k = bytearray(k); k[0] &= 248; k[31] = k[31] & 127 | 64; k = int.from_bytes(k, "little"); u = int.from_bytes(u, "little") & (2**255 - 1)
-    x2, z2, x3, z3 = 1, 0, u, 1
-    for t in range(254, -1, -1):
-        b = k >> t & 1
-        if b: x2, x3, z2, z3 = x3, x2, z3, z2
-        a, d = x2 + z2, x2 - z2; aa, dd = a*a, d*d; e = aa - dd; da, cb = (x3 - z3)*a, (x3 + z3)*d
-        x3, z3, x2, z2 = (da + cb)**2 % P, u*(da - cb)**2 % P, aa*dd % P, e*(aa + 121665*e) % P
-        if b: x2, x3, z2, z3 = x3, x2, z3, z2
-    return (x2 * pow(z2, P-2, P) % P).to_bytes(32, "little")
-H = lambda *a: hashlib.sha256(b"".join(a)).digest()
-M = lambda k, m: hmac.new(k, m, "sha256").digest()
-def stretch(name, pw): return hashlib.pbkdf2_hmac("sha256", pw.encode(), b"BloodyMirror/1:" + name.strip().lower().encode(), 100000, 32)
-
 class Client:
     def __init__(self, name=NAME, pw=PASSWORD, role=2):
         self.s = socket.create_connection(("127.0.0.1", PORT), 5); self.s.settimeout(8); self.n = self.r = 0
@@ -71,15 +55,6 @@ def protect(b):
     assert ctypes.windll.crypt32.CryptProtectData(ctypes.byref(i), None, None, None, None, 1, ctypes.byref(o))
     return ctypes.string_at(o.p, o.n).hex()
 
-def frame(m):
-    w, h, n = struct.unpack_from("<HHH", m, 5); at = 11; parts = []
-    for _ in range(n):
-        x, y, tw, th, size = struct.unpack_from("<HHHHI", m, at); at += 12
-        j = m[at:at+size]; at += size
-        assert j[:2] == b"\xff\xd8" and j[-2:] == b"\xff\xd9" and x + tw <= w and y + th <= h
-        parts.append((x, y, tw, th, j))
-    assert at == len(m)
-    return w, h, parts
 def cursor():
     p = wintypes.POINT(); ctypes.windll.user32.GetCursorPos(ctypes.byref(p)); return p.x, p.y
 

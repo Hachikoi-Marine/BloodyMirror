@@ -1,0 +1,61 @@
+name: Linux
+on:
+  push:
+    branches: [main, linux]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends clang-19 lld-19 patchelf xvfb imagemagick python3-tk python3-pil python3-cryptography fonts-dejavu-core mesa-vulkan-drivers dbus-x11 \
+            libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libdbus-1-dev \
+            libpipewire-0.3-dev libglib2.0-dev libturbojpeg0-dev libx11-dev libxext-dev libxtst-dev libxfixes-dev libxrandr-dev
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+      - name: Blood, wgpu and the AppImage tool
+        run: |
+          mkdir -p "$RUNNER_TEMP/get" && cd "$RUNNER_TEMP/get"
+          get() { curl -fsSL --retry 3 -o "$1" "$3"; echo "$2  $1" | sha256sum -c; }
+          get blood.tar.gz f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          get wgpu.zip 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          get appimagetool ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          get runtime 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          chmod +x appimagetool; mkdir blood wgpu; tar xzf blood.tar.gz -C blood; unzip -q wgpu.zip -d wgpu
+          sudo cp -r wgpu/include/. /usr/local/include/; sudo cp wgpu/lib/libwgpu_native.so /usr/local/lib/; sudo ldconfig
+          find /usr/local/include -name 'w*gpu*.h'; dirname "$(find "$PWD/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+          echo "APPIMAGETOOL=$PWD/appimagetool" >> "$GITHUB_ENV"; echo "APPIMAGE_RUNTIME=$PWD/runtime" >> "$GITHUB_ENV"
+      - name: Check, test and build
+        run: blood --version && sh linux/build.sh build/bloodymirror
+      - name: Pack
+        run: sh linux/appimage.sh build/bloodymirror build/BloodyMirror-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with: { name: BloodyMirror-x86_64.AppImage, path: build/BloodyMirror-x86_64.AppImage, if-no-files-found: error }
+      - name: Try it on X11
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/run"; mkdir -m 700 "$XDG_RUNTIME_DIR"; unset WAYLAND_DISPLAY; export XDG_SESSION_TYPE=x11
+          timeout 200 xvfb-run -a -s "-screen 0 1280x720x24" dbus-run-session -- /usr/bin/python3 linux/test.py build/BloodyMirror-x86_64.AppImage build/x11 x11
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: x11, path: "build/x11/*.*", if-no-files-found: ignore }
+  kde:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: { image: "archlinux:latest", options: "--privileged" }
+    steps:
+      - run: pacman -Syu --noconfirm --needed kwin xdg-desktop-portal xdg-desktop-portal-kde pipewire wireplumber wev python-pillow python-cryptography mesa vulkan-swrast glib2 ttf-dejavu harfbuzz fontconfig libxtst git > /dev/null
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: BloodyMirror-x86_64.AppImage, path: build }
+      - name: Try it on Plasma
+        run: |
+          useradd -m tester; chmod +x build/*.AppImage; mkdir -p build/kde; chown -R tester build
+          su tester -c 'export APPIMAGE_EXTRACT_AND_RUN=1; ldd --version | head -1; timeout 240 dbus-run-session -- sh linux/kde-test.sh build/BloodyMirror-x86_64.AppImage build/kde'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: kde, path: "build/kde/*.*", if-no-files-found: ignore }
