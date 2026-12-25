@@ -8,9 +8,11 @@ pub struct State {
     hub: u32 = 0, share: str = "", watcher: str = "", devices: Vec<Listed> = [], lan: str = "", saved_name: str = ""
     /// Not 0 when Windows Firewall keeps other devices out. See firewall.c.
     wall: i32 = 0
+    /// Asking whether to close everything, and the answer was yes.
+    asking: bool = false, leaving: bool = false
 }
 
-pub enum Msg { Main, Join, Name(str), Password(str), Address(str), Make, Go, Stop, ShareThis, Web, Open(u32), LetIn, Update }
+pub enum Msg { Main, Join, Name(str), Password(str), Address(str), Make, Go, Stop, ShareThis, Web, Open(u32), LetIn, Update, Keep, AskClose, Stay, Leave }
 
 fn hub_line(s: State) -> str {
     if !s.settings.on { return "Off" }
@@ -61,37 +63,42 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let muted = v.style(wide_text(13.0, MUTED_RGB))
     let root = v.style(ui.Style { bg: .Some(rgb(PAPER_RGB)), pad: ui.Insets.all(28.0) })
     let main = s.settings.is_main()
-    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
-        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.text("title", NAME, v.style(words(17.0, ui.FACE_SEMIBOLD, INK_RGB)))
+    v.stack("all", ui.Box.fill()) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: root }) { mut v =>
+            v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("title", NAME, v.style(words(17.0, ui.FACE_SEMIBOLD, INK_RGB)))
+                v.space()
+                v.text("version", "v$VERSION", v.style(words(12.0, ui.FACE_REGULAR, 0x71717A)))
+                if s.update != 0 { v.button_styled("update", "Update to ${version_text(s.update)}", v.style(pill(true)), .Update) }
+            }
+            v.row("role", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.button_styled("main", "This is my main PC", v.style(pill(main)), .Main)
+                v.button_styled("join", "Join my main PC", v.style(pill(s.settings.role == "device")), .Join)
+            }
+            if s.settings.role.is_empty() {
+                v.text("help", "Pick the main PC on the one you control from. Pick Join on the one you want to see.", muted)
+            } else {
+                v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.field("name", "Name", s.settings.name, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.settings.name.is_empty())) }) { move t => Msg.Name(move t) }
+                    v.field("password", if s.settings.key.is_empty() { "Password" } else { "Password saved. Type to change it" }, s.password, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.password.is_empty())) }) { move t => Msg.Password(move t) }
+                    if main { v.button_styled("make", "Make one", v.style(quiet()), .Make) }
+                }
+                if !main {
+                    v.field("address", "Address of the main PC (leave empty on the same network)", s.settings.address, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.settings.address.is_empty())) }) { move t => Msg.Address(move t) }
+                }
+                v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.button_styled("go", if !s.settings.on { if main { "Turn on" } else { "Connect" } } else { "Save changes" }, v.style(pill(!s.settings.on || s.edited)), .Go)
+                    if s.settings.on { v.button_styled("stop", if main { "Turn off" } else { "Disconnect" }, v.style(pill(false)), .Stop) }
+                    if !s.problem.is_empty() { v.text("problem", s.problem, v.style(wide_text(13.0, 0xFF8589))) }
+                }
+                if main { draw_main(s, mut v) }
+                else if s.settings.on { v.text("status", if s.share.is_empty() { "Starting..." } else { s.share.clone() }, muted) }
+            }
+            if !s.watcher.is_empty() { v.text("watched", "Your screen is being watched by ${s.watcher}.", v.style(words(13.0, ui.FACE_MEDIUM, 0xFF8589))) }
             v.space()
-            v.text("version", "v$VERSION", v.style(words(12.0, ui.FACE_REGULAR, 0x71717A)))
-            if s.update != 0 { v.button_styled("update", "Update to ${version_text(s.update)}", v.style(pill(true)), .Update) }
+            keep_switch(mut v, s.settings.keep_running)
         }
-        v.row("role", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.button_styled("main", "This is my main PC", v.style(pill(main)), .Main)
-            v.button_styled("join", "Join my main PC", v.style(pill(s.settings.role == "device")), .Join)
-        }
-        if s.settings.role.is_empty() {
-            v.text("help", "Pick the main PC on the one you control from. Pick Join on the one you want to see.", muted)
-        } else {
-            v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.field("name", "Name", s.settings.name, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.settings.name.is_empty())) }) { move t => Msg.Name(move t) }
-                v.field("password", if s.settings.key.is_empty() { "Password" } else { "Password saved. Type to change it" }, s.password, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.password.is_empty())) }) { move t => Msg.Password(move t) }
-                if main { v.button_styled("make", "Make one", v.style(quiet()), .Make) }
-            }
-            if !main {
-                v.field("address", "Address of the main PC (leave empty on the same network)", s.settings.address, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_REGULAR), s.settings.address.is_empty())) }) { move t => Msg.Address(move t) }
-            }
-            v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.button_styled("go", if !s.settings.on { if main { "Turn on" } else { "Connect" } } else { "Save changes" }, v.style(pill(!s.settings.on || s.edited)), .Go)
-                if s.settings.on { v.button_styled("stop", if main { "Turn off" } else { "Disconnect" }, v.style(pill(false)), .Stop) }
-                if !s.problem.is_empty() { v.text("problem", s.problem, v.style(wide_text(13.0, 0xFF8589))) }
-            }
-            if main { draw_main(s, mut v) }
-            else if s.settings.on { v.text("status", if s.share.is_empty() { "Starting..." } else { s.share.clone() }, muted) }
-        }
-        if !s.watcher.is_empty() { v.text("watched", "Your screen is being watched by ${s.watcher}.", v.style(words(13.0, ui.FACE_MEDIUM, 0xFF8589))) }
+        close_question(mut v, s.asking, if !s.settings.on { "Nothing is connected right now." } else if main { "Phones and other PCs will be disconnected." } else { "Your main PC won't be able to see or control this one." })
     }
 }
 
@@ -170,6 +177,16 @@ fn on(mut s: State, move msg: Msg) needs { std.sys.Fs, Win, std.Unsafe, std.sys.
         .Open(id) => run_self("--view-$id")
         .LetIn => { let_in(); s.wall = Win.firewall(wide(0, exe_path())) }
         .Update => run_self("--update")
+        .Keep => {
+            s.settings.keep_running = !s.settings.keep_running
+            // On its own, so that a name or password still being typed isn't saved along with it.
+            let saved = load_settings() ?? s.settings.clone()
+            saved.keep_running = s.settings.keep_running
+            if !save_settings(saved) { s.problem = "Couldn't save. Move $NAME to a folder you can write to." }
+        }
+        .AskClose => { s.asking = true }
+        .Stay => { s.asking = false }
+        .Leave => { s.leaving = true }
     }
 }
 
@@ -190,7 +207,10 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe, st
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let going = true
-    while going {
+    let engine = rd(SHARED, W_WORKER) != 0
+    while going && !s.leaving {
+        // An update, an uninstall or Quit in the tray ended the background copy: go with it.
+        if engine && rd(SHARED, W_WORKER) == 0 { break }
         // Pick up what other copies changed. They wake this loop with an empty message.
         if rd(SHARED, W_SEQ) != seen {
             seen = rd(SHARED, W_SEQ)
@@ -205,14 +225,19 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe, st
         }
         going = r.next(
             mut s,
-            { _s, mut sh => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard {
-                initial_size: ui.app.Size { w: 760.0, h: 520.0 }
-                min: .Some(ui.app.Size { w: 640.0, h: 440.0 })
-            } }) },
+            { s, mut sh =>
+                sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard {
+                    initial_size: ui.app.Size { w: 760.0, h: 560.0 }
+                    min: .Some(ui.app.Size { w: 640.0, h: 480.0 })
+                } })
+                if !s.settings.keep_running { sh.on_close(Msg.AskClose) }
+            },
             { _id, s, mut v => draw(s, mut v) },
             { mut s, move msg, mut _cmds => on(mut s, move msg) },
         )
     }
     wr(SHARED, W_UI, 0)
+    // The hub, the sharing copy and open viewers stop once the background copy is gone.
+    if s.leaving && rd(SHARED, W_WORKER) != 0 { let _ = Win.post_thread(rd(SHARED, W_WORKER), TO_QUIT, 0, 0) }
     0
 }

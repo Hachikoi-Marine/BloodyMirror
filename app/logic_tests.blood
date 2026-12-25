@@ -5,6 +5,7 @@ test "settings survive the trip to text, and older files still load" {
     let s = Settings { role: "main", name: "hi", on: true }
     assert (Settings.parse(s.text()) ?? Settings {}) == s
     assert Settings.parse("{}") == .Some(Settings {})
+    assert !(Settings.parse("{\"on\":true}") ?? Settings { keep_running: true }).keep_running
     assert Settings.parse("{ nope") is .None
 }
 

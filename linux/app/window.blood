@@ -1,36 +1,39 @@
 /// The window on Linux. This PC can only join, so there is less to it than on Windows.
 namespace bloodymirror
 
-pub struct State { settings: Settings, password: str = "", saved_name: str = "", line: str = "", watcher: str = "", problem: str = "", refused: bool = false, edited: bool = false }
+pub struct State { settings: Settings, password: str = "", saved_name: str = "", line: str = "", watcher: str = "", problem: str = "", refused: bool = false, edited: bool = false, asking: bool = false, leaving: bool = false }
 
-pub enum Msg { Name(str), Password(str), Address(str), Go, Stop }
+pub enum Msg { Name(str), Password(str), Address(str), Go, Stop, Keep, AskClose, Stay, Leave }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let muted = v.style(wide_text(13.0, MUTED_RGB))
     let root = v.style(ui.Style { bg: .Some(rgb(PAPER_RGB)), pad: ui.Insets.all(28.0) })
     let font = ui.Font.sized(14.0, ui.FACE_REGULAR)
-    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
-        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.text("title", NAME, v.style(words(17.0, ui.FACE_SEMIBOLD, INK_RGB)))
+    v.stack("all", ui.Box.fill()) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: root }) { mut v =>
+            v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("title", NAME, v.style(words(17.0, ui.FACE_SEMIBOLD, INK_RGB)))
+                v.space()
+                v.text("version", "v$VERSION", v.style(words(12.0, ui.FACE_REGULAR, 0x71717A)))
+            }
+            v.text("help", "Lets your main PC see and control this one. Use the name and password from there.", muted)
+            v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.field("name", "Name", s.settings.name, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.settings.name.is_empty())) }) { move t => Msg.Name(move t) }
+                v.field("password", if s.settings.key.is_empty() { "Password" } else { "Password saved. Type to change it" }, s.password, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.password.is_empty())) }) { move t => Msg.Password(move t) }
+            }
+            v.field("address", "Address of the main PC (leave empty on the same network)", s.settings.address, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.settings.address.is_empty())) }) { move t => Msg.Address(move t) }
+            v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let again = !s.settings.on || s.refused
+                v.button_styled("go", if again { "Connect" } else { "Save changes" }, v.style(pill(again || s.edited)), .Go)
+                if s.settings.on { v.button_styled("stop", "Disconnect", v.style(pill(false)), .Stop) }
+                if !s.problem.is_empty() { v.text("problem", s.problem, v.style(wide_text(13.0, 0xFF8589))) }
+            }
+            v.text("status", s.line, muted)
+            if !s.watcher.is_empty() { v.text("watched", "Your screen is being watched by ${s.watcher}.", v.style(words(13.0, ui.FACE_MEDIUM, 0xFF8589))) }
             v.space()
-            v.text("version", "v$VERSION", v.style(words(12.0, ui.FACE_REGULAR, 0x71717A)))
+            keep_switch(mut v, s.settings.keep_running)
         }
-        v.text("help", "Lets your main PC see and control this one. Use the name and password from there.", muted)
-        v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.field("name", "Name", s.settings.name, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.settings.name.is_empty())) }) { move t => Msg.Name(move t) }
-            v.field("password", if s.settings.key.is_empty() { "Password" } else { "Password saved. Type to change it" }, s.password, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.password.is_empty())) }) { move t => Msg.Password(move t) }
-        }
-        v.field("address", "Address of the main PC (leave empty on the same network)", s.settings.address, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(font, s.settings.address.is_empty())) }) { move t => Msg.Address(move t) }
-        v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            let again = !s.settings.on || s.refused
-            v.button_styled("go", if again { "Connect" } else { "Save changes" }, v.style(pill(again || s.edited)), .Go)
-            if s.settings.on { v.button_styled("stop", "Disconnect", v.style(pill(false)), .Stop) }
-            if !s.problem.is_empty() { v.text("problem", s.problem, v.style(wide_text(13.0, 0xFF8589))) }
-        }
-        v.text("status", s.line, muted)
-        if !s.watcher.is_empty() { v.text("watched", "Your screen is being watched by ${s.watcher}.", v.style(words(13.0, ui.FACE_MEDIUM, 0xFF8589))) }
-        v.space()
-        v.text("after", "It keeps running after you close this window, until you log out or click Disconnect.", v.style(wide_text(12.0, 0x71717A)))
+        close_question(mut v, s.asking, if s.settings.on { "Your main PC won't be able to see or control this one." } else { "Nothing is connected right now." })
     }
 }
 
@@ -48,6 +51,16 @@ fn on(mut s: State, move msg: Msg) needs { std.sys.Fs, Win, std.Unsafe } {
             s.problem = if save_settings(s.settings) { "" } else { "Couldn't save the settings." }
             let _ = restart_sharing(s.settings)
         }
+        .Keep => {
+            s.settings.keep_running = !s.settings.keep_running
+            // On its own, so that a name or password still being typed isn't saved along with it.
+            let saved = load_settings() ?? s.settings.clone()
+            saved.keep_running = s.settings.keep_running
+            if !save_settings(saved) { s.problem = "Couldn't save the settings." }
+        }
+        .AskClose => { s.asking = true }
+        .Stay => { s.asking = false }
+        .Leave => { s.leaving = true }
     }
 }
 
@@ -65,7 +78,7 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
     // Look now and then at what the sharing copy reports.
     r.set_idle_wait_ms(300)
     let going = true
-    while going {
+    while going && !s.leaving {
         let line = status_line(s.settings)
         let watcher = if rd(SHARED, W_WATCHED) != 0 && running(SHARE_MUTEX) { get_text(T_WATCHER) } else { "" }
         if line != s.line || watcher != s.watcher {
@@ -76,10 +89,13 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
         }
         going = r.next(
             mut s,
-            { _s, mut sh => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard {
-                initial_size: ui.app.Size { w: 720.0, h: 420.0 }
-                min: .Some(ui.app.Size { w: 560.0, h: 380.0 })
-            } }) },
+            { s, mut sh =>
+                sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard {
+                    initial_size: ui.app.Size { w: 720.0, h: 440.0 }
+                    min: .Some(ui.app.Size { w: 560.0, h: 400.0 })
+                } })
+                if !s.settings.keep_running { sh.on_close(Msg.AskClose) }
+            },
             { _id, s, mut v => draw(s, mut v) },
             { mut s, move msg, mut _cmds => on(mut s, move msg) },
         )
@@ -88,5 +104,8 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
             return 1
         }
     }
+    // Ends the sharing copy without starting a new one. The settings stay as they are, so opening
+    // the window again reconnects.
+    if s.leaving { let _ = restart_sharing(Settings {}) }
     0
 }

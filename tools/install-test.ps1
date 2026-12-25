@@ -6,6 +6,7 @@ $ErrorActionPreference='Stop'
 $about=Get-Content "$PSScriptRoot\..\app\about.blood" -Raw
 function About($key){ [regex]::Match($about,"const ${key}: str = `"(.*)`"").Groups[1].Value }
 $name=About NAME; $file=About FILE; $tray=$about -match 'BACKGROUND: bool = true'; $copies=if($tray){2}else{1}
+$cancelX,$closeX,$answerY,$keepX,$keepY=460,534,329,324,511 # the buttons of the closing question, and the switch
 $cv='HKCU:\Software\Microsoft\Windows\CurrentVersion'
 if ((Test-Path "$cv\Uninstall\$file Test") -or (Get-ItemProperty "$cv\Run")."$name Test") { throw 'left over from an earlier test; remove it first.' }
 if (Test-Path $Out) { throw "$Out already exists" }
@@ -81,6 +82,18 @@ try {
   Release '99.1.2' ('0'*64); $o=OpenOffer; Release '99.1.3' $hash; [T]::Click($o,250,374)
   Check 'Update installs the newest one and reopens it' (Until { $now=@(Ours).Id; @($now | Where-Object { $_ -in $before }).Count -eq 0 -and $now.Count -eq $copies -and [T]::FindWindow('BloodUiWindowClass',"$name Test") -ne [IntPtr]::Zero })
   Check 'your settings are kept' ((Get-Content $set -Raw | ConvertFrom-Json).name -eq 'mine' -and -not (Startup))
+
+  # The X asks first, then closes everything. With the switch on, it only closes the window.
+  function Main { [T]::FindWindow('BloodUiWindowClass',"$name Test") }
+  function PressX { $script:w=[T]::Wait('BloodUiWindowClass',"$name Test"); Start-Sleep -Milliseconds 700; [void][T]::PostMessage($w,0x10,[IntPtr]::Zero,[IntPtr]::Zero); Start-Sleep -Milliseconds 700 }
+  PressX; $q=Ours | Where-Object MainWindowHandle -eq $w; & "$PSScriptRoot\shot.ps1" -ProcId $q.Id -Out "$Out\closing"
+  Check 'the X asks before it closes anything' ((Main) -ne [IntPtr]::Zero -and @(Ours).Count -eq $copies)
+  [T]::Click($w,$cancelX,$answerY); Check 'Cancel keeps everything running' ((Main) -ne [IntPtr]::Zero -and @(Ours).Count -eq $copies)
+  PressX; [T]::Click($w,$closeX,$answerY); Check 'Close it ends the window and everything behind it' (Until { @(Ours).Count -eq 0 })
+  Check 'it is still set to connect the next time' ((Get-Content $set -Raw | ConvertFrom-Json).on)
+  [void](Launch $app ''); [void][T]::Wait('BloodUiWindowClass',"$name Test"); Check 'opening it again starts everything' (Until { @(Ours).Count -eq $copies })
+  Start-Sleep -Milliseconds 700; [T]::Click((Main),$keepX,$keepY); Check 'the switch is saved' (Until { (Get-Content $set -Raw | ConvertFrom-Json).keep_running })
+  PressX; Check 'with the switch on, only the window closes' (Until { (Main) -eq [IntPtr]::Zero -and @(Ours).Count -eq $copies-1 })
 
   $p=Launch $app '--uninstall'; $d=[T]::Wait('#32770',"$name Test"); [void][T]::PostMessage($d,0x111,[IntPtr]6,[IntPtr]::Zero); Start-Sleep -Milliseconds 700
   $d=[T]::Wait('#32770',"$name Test"); [void][T]::PostMessage($d,0x111,[IntPtr]2,[IntPtr]::Zero); [void](Until { $p.HasExited })

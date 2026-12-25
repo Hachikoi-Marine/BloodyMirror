@@ -17,6 +17,8 @@ pub struct Settings {
     on: bool = false
     /// On the main PC: whether it can be seen and controlled too.
     share_this: bool = true
+    /// False closes everything with the window, after asking.
+    keep_running: bool = false
     /// Picture quality, 20 to 95.
     quality: u32 = 70
     port: u32 = 47600

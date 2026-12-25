@@ -12,6 +12,8 @@ Download `BloodyMirror-Setup.exe` from the [latest release](https://github.com/H
 
 **From a browser or phone:** open the address shown on the main PC and log in with the same name and password. You can control the main PC there as well as every PC that joined. Turn off **Let this PC be seen and controlled too** if you don't want the main PC in the list. On a phone: tap to click, hold to right-click, drag with one finger, scroll with two.
 
+Closing the window closes BloodyMirror completely, after asking, and disconnects everything. To have it stay in the tray instead, turn on **Keep running when I close this window**.
+
 Whoever sits at a watched PC gets a notification and sees who is watching. The tray menu has **Stop sharing this screen**.
 
 ## Linux
@@ -24,7 +26,7 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 
 If it says that your desktop doesn't offer screen sharing, see the [FAQ](#faq).
 
-It works on Wayland desktops that offer screen sharing with remote control, such as KDE Plasma and GNOME, and on X11. It keeps running after you close the window, until you log out or click **Disconnect**. Without a window: `--join NAME [ADDRESS]`, `--status` and `--stop`.
+It works on Wayland desktops that offer screen sharing with remote control, such as KDE Plasma and GNOME, and on X11. Closing the window disconnects this PC, after asking. Turn on **Keep running when I close this window** to stay connected until you log out or click **Disconnect**. Without a window: `--join NAME [ADDRESS]`, `--status` and `--stop`.
 
 Linux has no lock for saved passwords that every desktop shares, so the key made from the password is in `~/.config/bloodymirror/settings.json`, readable only by your account.
 

@@ -39,3 +39,25 @@ fn input(font: ui.Font, empty: bool) -> ui.Style {
 }
 
 fn wide_text(size: f32, color: u32) -> ui.Style { words(size, ui.FACE_REGULAR, color) }
+
+/// The switch that decides what closing the window does.
+fn keep_switch(mut v: ui.View<Msg>, on: bool) {
+    v.col("keep", ui.Box { w: .Fixed(330.0) }) { mut v =>
+        ui.kit.switch_compact(mut v, "switch", "Keep running when I close this window", on, Msg.Keep, .Dark)
+    }
+}
+
+/// Asks before the window takes everything else with it. `lost` says what stops working.
+fn close_question(mut v: ui.View<Msg>, open: bool, lost: str) {
+    let muted = v.style(wide_text(13.0, MUTED_RGB))
+    let title = "Close $NAME?"
+    ui.kit.dialog(mut v, "closing", open, title, .Dark, Msg.Stay, |mut v| {
+        v.text("lost", lost, muted)
+        v.text("instead", "There's a switch below if you want it to keep running.", muted)
+        v.row("answer", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            v.space()
+            v.button_styled("no", "Cancel", v.style(pill(false)), Msg.Stay)
+            v.button_styled("yes", "Close it", v.style(pill(true)), Msg.Leave)
+        })
+    })
+}

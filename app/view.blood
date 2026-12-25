@@ -120,6 +120,8 @@ pub fn run_view(id: u32) -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe, s
             else { let _ = Win.dispatch(msg) }
         }
         v.flush_move()
+        // Everything is being closed, so there is nothing to complain about.
+        if rd(SHARED, W_WORKER) == 0 { ending = ""; break }
         if !v.link.pump(8) { ending = "The connection was lost."; break }
         while going {
             match v.link.next() {

@@ -10,5 +10,6 @@ pub const TAGLINE: str = "See and control your other PC, or this one from a brow
 pub const PUBLISHER: str = "@reality_ckr"
 /// Where releases are published, as owner/name. "" turns updates off.
 pub const REPO: str = "Hachikoi-Marine/BloodyMirror"
-/// True keeps a small copy in the tray after the window closes.
+/// True has a small copy in the tray do the work. `keep_running` in the settings decides whether it
+/// outlives the window.
 pub const BACKGROUND: bool = true

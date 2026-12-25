@@ -126,6 +126,19 @@ try:
     window = subprocess.Popen([program], env=env, stderr=open(out / "window.txt", "w")); procs.append(window); settle(d, 6); picture.save(out / "window.png")
     assert window.poll() is None, (window.returncode, (out / "window.txt").read_text())
     dark = sum(n for n, c in picture.getcolors(1 << 24) if max(abs(c[0] - 15), abs(c[1] - 15), abs(c[2] - 17)) < 4); assert dark > 150000, dark; ok("the window opens and stays open")
+    if kind == "kde":
+        # Its X, clicked the way a viewer would. It asks first, then ends the sharing copy as well.
+        def spots(rgb, near): return [(i % w, i // w) for i, c in enumerate(picture.getdata()) if max(abs(a - b) for a, b in zip(c, rgb)) < near]
+        def ends():
+            try:
+                while True: d.next()
+            except (AssertionError, ConnectionError, OSError): pass
+        paper = spots((15, 15, 17), 4); right, top = max(x for x, _ in paper), min(y for _, y in paper)
+        point(d, right - 14, top - 14); settle(d, 1); click(d); settle(d, 3); picture.save(out / "closing.png")
+        assert window.poll() is None; red = spots((0xE5, 0x48, 0x4D), 25); assert len(red) > 500, len(red); ok("its X asks before it closes anything")
+        point(d, sum(x for x, _ in red) // len(red), sum(y for _, y in red) // len(red)); settle(d, 1); click(d); ends()
+        assert window.wait(10) == 0; time.sleep(1); s = run("--status").stderr; assert "Not running" in s, s; ok("closing it ends the sharing copy too")
+        procs.append(subprocess.Popen([program], env=env, stderr=subprocess.DEVNULL)); d = Device(server); assert not d.refused; ok("opening it again reconnects")
     run("--stop")
     try:
         while True: d.next()

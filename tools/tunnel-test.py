@@ -4,7 +4,7 @@ python tools/tunnel-test.py --exe BloodyMirror-Setup.exe --out NEW_FOLDER
 
 Needs Python with the cryptography package. Everything stays on 127.0.0.1. The pointer moves for a moment.
 """
-import argparse, ctypes, json, os, pathlib, shutil, socket, struct, subprocess, time
+import argparse, ctypes, json, mmap, os, pathlib, shutil, socket, struct, subprocess, time
 from ctypes import wintypes
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from peer import H, M, ell, frame, stretch, x25519
@@ -152,6 +152,19 @@ def main():
         procs["1"].kill(); time.sleep(1.2)
         try: socket.create_connection(("127.0.0.1", PORT), 1); raise AssertionError("the hub outlived the background copy")
         except OSError: ok("everything stops with the background copy")
+        # Closing everything on purpose takes an open viewer along, without it complaining.
+        env = {**os.environ, "BLOODYMIRROR_TEST": "tunnel1"}; procs["1"] = subprocess.Popen([out / "1" / "bm-1.exe", "--engine"], env=env)
+        for _ in range(60):
+            try: c = Client(); break
+            except OSError: time.sleep(0.25)
+        while not (devices := json.loads(c.want(20)[1:])): pass
+        c.s.close(); procs["view"] = subprocess.Popen([out / "1" / "bm-1.exe", f"--view-{devices[0]['id']}"], env=env)
+        for _ in range(40):
+            if any(" - " in t for t in titles(procs["view"].pid)): break
+            time.sleep(0.1)
+        block = mmap.mmap(-1, 32768, tagname="Local\\BloodyMirrorBlock Test tunnel1"); worker = struct.unpack_from("<I", block, 4)[0]
+        assert worker and ctypes.windll.user32.PostThreadMessageW(worker, 0x8006, 0, 0)
+        assert procs["view"].wait(5) == 0 and procs["1"].wait(5) == 0; ok("closing everything takes an open viewer along quietly")
     finally:
         for p in procs.values(): p.kill()
         ctypes.windll.user32.SetCursorPos(*before)
