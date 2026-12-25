@@ -12,6 +12,8 @@ pipewire > "$2/pipewire.txt" 2>&1 &
 sleep 1; wireplumber > "$2/wireplumber.txt" 2>&1 &
 kwin_wayland --virtual --width 1280 --height 720 --no-lockscreen --socket wayland-test > "$2/kwin.txt" 2>&1 &
 sleep 5
+# Mesa's helper that picks a graphics card crashes on the pretend one that this runs on.
+export NODEVICE_SELECT=1
 export WAYLAND_DISPLAY=wayland-test
 dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR KDE_FULL_SESSION KDE_SESSION_VERSION QT_QPA_PLATFORM
 /usr/lib/xdg-permission-store > "$2/store.txt" 2>&1 &

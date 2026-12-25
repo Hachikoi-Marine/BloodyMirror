@@ -122,22 +122,15 @@ try:
     for i in range(20): point(d, 300 + i * 10, 200); n += settle(d, 0.1)
     ok(f"{n / (time.time() - start):.0f} pictures a second while the pointer moves")
     s = run("--status").stderr; assert "Connected to Test Room" in s, s
+    # Its own window, seen through itself.
+    window = subprocess.Popen([program], env=env, stderr=open(out / "window.txt", "w")); procs.append(window); settle(d, 6); picture.save(out / "window.png")
+    assert window.poll() is None, (window.returncode, (out / "window.txt").read_text())
+    dark = sum(n for n, c in picture.getcolors(1 << 24) if max(abs(c[0] - 15), abs(c[1] - 15), abs(c[2] - 17)) < 4); assert dark > 150000, dark; ok("the window opens and stays open")
     run("--stop")
     try:
         while True: d.next()
     except (AssertionError, ConnectionError, OSError): pass
     time.sleep(1); assert "Not connected" in run("--status").stderr; ok("it stops when told to")
-    window = subprocess.Popen([program], env=env, stderr=open(out / "window.txt", "w")); procs.append(window); time.sleep(6)
-    if window.poll() is not None:
-        print("the window went away with", window.returncode, (out / "window.txt").read_text())
-        if kind == "kde":
-            subprocess.run([program, "--appimage-extract"], cwd=out, env=env, stdout=subprocess.DEVNULL)
-            for more in ({}, {"WAYLAND_DEBUG": "client"}, {"WAYLAND_DISPLAY": "", "DISPLAY": env.get("DISPLAY", ":0")}):
-                g = subprocess.run(["gdb", "-batch", "-ex", "run", "-ex", "bt", out / "squashfs-root/usr/bin/bloodymirror"], env={**env, **more}, capture_output=True, text=True, timeout=60)
-                print("----", list(more)); print("\n".join((g.stdout + g.stderr).splitlines()[-45:]))
-        raise AssertionError("no window")
-    ok("the window opens and stays open")
-    if kind == "x11": subprocess.run(["import", "-window", "root", out / "window.png"], check=True)
     print("all good")
 finally:
     (out / "status.txt").write_text(run("--status").stderr); run("--stop")

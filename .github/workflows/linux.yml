@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: BloodyMirror-x86_64.AppImage, path: build }
-      - run: sudo apt-get update -qq && sudo apt-get install -yqq --no-install-recommends xvfb imagemagick python3-tk python3-pil python3-cryptography fonts-dejavu-core mesa-vulkan-drivers dbus-x11 libpipewire-0.3-0t64 libharfbuzz0b libfontconfig1 libwayland-client0 libxkbcommon0 libxcb-randr0 libxrandr2 libxfixes3
+      - run: sudo apt-get update -qq && sudo apt-get install -yqq --no-install-recommends xvfb python3-tk python3-pil python3-cryptography fonts-dejavu-core mesa-vulkan-drivers dbus-x11 libpipewire-0.3-0t64 libharfbuzz0b libfontconfig1 libwayland-client0 libxkbcommon0 libxcb-randr0 libxrandr2 libxfixes3
       - name: Try it on X11
         run: |
           chmod +x build/*.AppImage
@@ -73,7 +73,7 @@ jobs:
         run: |
           chmod +x build/*.AppImage; mkdir -p build/kde
           cat > build/in-arch.sh <<'S'
-          pacman -Syu --noconfirm --needed kwin xdg-desktop-portal xdg-desktop-portal-kde pipewire wireplumber wev python-pillow python-cryptography mesa vulkan-swrast glib2 ttf-dejavu harfbuzz fontconfig libxtst gdb > /dev/null
+          pacman -Syu --noconfirm --needed kwin xdg-desktop-portal xdg-desktop-portal-kde pipewire wireplumber wev python-pillow python-cryptography mesa vulkan-swrast glib2 ttf-dejavu harfbuzz fontconfig libxtst > /dev/null
           useradd -m tester; chown -R tester build
           su tester -c 'export APPIMAGE_EXTRACT_AND_RUN=1; timeout 240 dbus-run-session -- sh linux/kde-test.sh build/BloodyMirror-x86_64.AppImage build/kde'
           S
