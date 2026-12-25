@@ -241,7 +241,7 @@ function message(m) {
   const kind = m[0]
   if (kind === 20) { list = JSON.parse(dec.decode(m.subarray(1))); drawList() }
   else if (kind === 2 && watching) queue = queue.then(() => picture(m)).catch(() => ws.close())
-  else if (kind === 3) note('Nothing to show: that PC is locked, an administrator prompt is open, or somebody there still has to allow it.')
+  else if (kind === 3) { blank = true; explain() }
   else if (kind === 23) { leave(); $('gone').textContent = m[1] === 1 ? 'Someone else is now viewing that PC.' : 'That PC disconnected.'; show('pick') }
 }
 function drawList() {
@@ -251,18 +251,24 @@ function drawList() {
     b.append(s); b.onclick = () => watch(d); return b
   }))
   $('empty').hidden = list.length > 0
+  if (blank) explain()
   if (watching) $('screen').hidden = (list.find(d => d.id === watching.id)?.screens.length ?? 1) < 2
 }
 
 // ---- the picture ----
 const c = $('c'), ctx = c.getContext('2d', { alpha: false })
-let screen = 0
+let screen = 0, blank = false
 const note = text => { $('note').textContent = text; $('note').hidden = !text }
+// Without any screens, a Linux PC is still waiting for its desktop's permission.
+function explain() {
+  const d = list.find(d => d.id === watching?.id)
+  note(d?.screens.length === 0 ? `${d.name} isn't sharing its screen yet. Open BloodyMirror there to see why.` : "That PC can't show its screen. It may be locked or showing an administrator prompt.")
+}
 function watch(d) {
-  watching = d; screen = 0; $('gone').textContent = ''; $('who').textContent = d.name; note('Waiting for the picture...'); show('view'); fit(); drawList()
+  watching = d; screen = 0; blank = false; $('gone').textContent = ''; $('who').textContent = d.name; note('Waiting for the picture...'); show('view'); fit(); drawList()
   const id = new Uint8Array(4); new DataView(id.buffer).setUint32(0, d.id, true); send([21], id); c.focus()
 }
-function leave() { watching = null; held.clear(); if (document.fullscreenElement) document.exitFullscreen(); ctx.fillRect(0, 0, c.width, c.height) }
+function leave() { watching = null; blank = false; held.clear(); if (document.fullscreenElement) document.exitFullscreen(); ctx.fillRect(0, 0, c.width, c.height) }
 async function picture(m) {
   const v = new DataView(m.buffer, m.byteOffset, m.length), w = v.getUint16(5, true), h = v.getUint16(7, true), n = v.getUint16(9, true), parts = []
   for (let i = 0, at = 11; i < n; i++) { const size = v.getUint32(at + 8, true); parts.push([v.getUint16(at, true), v.getUint16(at + 2, true), m.subarray(at + 12, at + 12 + size)]); at += 12 + size }
@@ -270,7 +276,7 @@ async function picture(m) {
   if (!watching) return
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; fit() }
   images.forEach((im, i) => { ctx.drawImage(im, parts[i][0], parts[i][1]); im.close() })
-  note(''); send([10], m.subarray(1, 5))
+  blank = false; note(''); send([10], m.subarray(1, 5))
 }
 function fit() {
   const r = $('room'), k = Math.min(r.clientWidth / c.width, r.clientHeight / c.height), w = c.width * k, h = c.height * k

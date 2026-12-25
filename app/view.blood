@@ -82,6 +82,14 @@ fn View.input(mut v: View, msg: u32, w: u64, l: u64) -> bool needs { Win } {
     true
 }
 
+/// What the title bar says about the other PC.
+fn heading(name: str, shares: bool, blank: bool) -> str {
+    if !blank { return name.clone() }
+    let who = if name.is_empty() { "That PC" } else { name.clone() }
+    // Without any screens, a Linux PC is still waiting for its desktop's permission.
+    if shares { "$who can't show its screen. It may be locked or showing an administrator prompt" } else { "$who isn't sharing its screen yet. Open $NAME there to see why" }
+}
+
 /// `--view-12`: opens device 12.
 pub fn run_view(id: u32) -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe, std.sys.Random } {
     Win.dpi()
@@ -105,6 +113,7 @@ pub fn run_view(id: u32) -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe, s
     let msg = Msg32 {}
     let ending = ""
     let going = true
+    let (name, shares, blank) = ("", true, false)
     while going {
         while Win.peek(mut msg, 0, 0, 0, 1) != 0 {
             if msg.hwnd == 0 && msg.message > V_INPUT { if !v.input(msg.message - V_INPUT, msg.wparam, msg.lparam) { going = false } }
@@ -122,15 +131,20 @@ pub fn run_view(id: u32) -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe, s
                         M_FRAME => if b.len > 5 {
                             if Win.show(b[5..b.len]) == 0 { ending = "The other PC sent a picture that can't be shown."; going = false }
                             let _ = Win.redraw(hwnd, 0, 0)
+                            if blank { blank = false; let _ = Win.set_title(hwnd, wide(6, "${heading(name, shares, blank)} - $title")) }
                             let ack: [u8; 5] = [M_ACK, b[1], b[2], b[3], b[4]]
                             v.link.send(ack)
                         }
                         M_LIST => {
                             for d in std.json.decode<Vec<Listed>>(m.to_str_range(1, m.len()) ?? "[]") ?? [] {
-                                if d.id == id { let _ = Win.set_title(hwnd, wide(6, "${d.name} - $title")) }
+                                if d.id == id {
+                                    name = d.name.clone()
+                                    shares = d.screens.len() > 0
+                                    let _ = Win.set_title(hwnd, wide(6, "${heading(name, shares, blank)} - $title"))
+                                }
                             }
                         }
-                        M_BLANK => { let _ = Win.set_title(hwnd, wide(6, "Locked, or an administrator prompt is open - $title")) }
+                        M_BLANK => { blank = true; let _ = Win.set_title(hwnd, wide(6, "${heading(name, shares, blank)} - $title")) }
                         M_GONE => { ending = if b.len > 1 && b[1] == 1 { "Someone else is now viewing that PC." } else { "That PC disconnected." }; going = false }
                         _ => {}
                     }

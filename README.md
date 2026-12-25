@@ -59,11 +59,11 @@ echo $XDG_CURRENT_DESKTOP $XDG_SESSION_TYPE
 systemctl --user --no-pager status xdg-desktop-portal pipewire
 ```
 
-### It says "Locked, or an administrator prompt is open", but it isn't
+### It says that the other PC isn't sharing its screen yet
 
-If the other PC runs Linux, it hasn't shared its screen yet. Look at the line under the buttons in BloodyMirror on that PC. If your desktop is asking which screens to share, answer it. If sharing was refused, click **Connect** to be asked again. If screen sharing isn't offered, see above.
+Version 0.1.1 and older say "Locked, or an administrator prompt is open" instead. The other PC runs Linux and hasn't shared its screen. Look at the line under the buttons in BloodyMirror on that PC. If your desktop is asking which screens to share, answer it. If sharing was refused, click **Connect** to be asked again. If screen sharing isn't offered, see above.
 
-On Windows, a program that is already running as administrator doesn't cause this. Only the lock screen and the "Do you want to allow" prompt do.
+If the other PC runs Windows, it is locked or showing a "Do you want to allow" prompt. A program that is already running as administrator doesn't cause this.
 
 ### My phone or other PC can't connect
 

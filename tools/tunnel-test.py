@@ -55,6 +55,13 @@ def protect(b):
     assert ctypes.windll.crypt32.CryptProtectData(ctypes.byref(i), None, None, None, None, 1, ctypes.byref(o))
     return ctypes.string_at(o.p, o.n).hex()
 
+def titles(pid):
+    found = []; u = ctypes.windll.user32
+    def each(h, _):
+        p = wintypes.DWORD(); u.GetWindowThreadProcessId(wintypes.HWND(h), ctypes.byref(p))
+        if p.value == pid: b = ctypes.create_unicode_buffer(300); u.GetWindowTextW(wintypes.HWND(h), b, 300); found.append(b.value)
+        return True
+    u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)(each), None); return found
 def cursor():
     p = wintypes.POINT(); ctypes.windll.user32.GetCursorPos(ctypes.byref(p)); return p.x, p.y
 
@@ -107,6 +114,23 @@ def main():
         other = Client(); other.want(20); other.send(b"\x15" + struct.pack("<I", devices[1]["id"]))
         gone = c.want(23); assert gone[1] == 1; other.want(2); time.sleep(0.4)
         assert not ctypes.windll.user32.GetAsyncKeyState(0x87) & 0x8000; ok("a second viewer takes over, and the held key is let go")
+        # A PC without screens, as Linux is before somebody allows it, seen in the real viewer.
+        d = Client(role=1); info = lambda n: b"\x01" + json.dumps(dict(name="Penguin", screens=[dict(w=16, h=16)] * n)).encode()
+        d.send(info(0)); watcher = Client()
+        for _ in range(20):
+            penguin = [x for x in json.loads(watcher.want(20)[1:]) if x["name"] == "Penguin"]
+            if penguin: break
+        watcher.s.close()
+        procs["view"] = subprocess.Popen([out / "1" / "bm-1.exe", f"--view-{penguin[0]['id']}"], env={**os.environ, "BLOODYMIRROR_TEST": "tunnel1"})
+        def titled(text):
+            for _ in range(40):
+                if any(text in t for t in titles(procs["view"].pid)): return
+                time.sleep(0.1)
+            raise AssertionError(f"wanted {text!r}, got {titles(procs['view'].pid)}")
+        d.want(24); d.send(b"\x03"); titled("Penguin isn't sharing its screen yet")
+        d.send(info(1)); titled("Penguin can't show its screen")
+        d.send(b"\x02" + struct.pack("<IHHH", 1, 16, 16, 0)); titled("Penguin - "); procs["view"].kill(); d.s.close()
+        ok("the viewer says why there is no picture, and stops saying it")
         same = other.sealed(b"\x1e"); other.s.sendall(same + same)
         try:
             while other.next() is not None: pass
