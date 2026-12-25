@@ -13,7 +13,7 @@ jobs:
       - name: Libraries
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -yqq --no-install-recommends clang-19 lld-19 patchelf xvfb imagemagick python3-tk python3-pil python3-cryptography fonts-dejavu-core mesa-vulkan-drivers dbus-x11 \
+          sudo apt-get install -yqq --no-install-recommends clang-19 lld-19 patchelf \
             libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libdbus-1-dev \
             libpipewire-0.3-dev libglib2.0-dev libturbojpeg0-dev libx11-dev libxext-dev libxtst-dev libxfixes-dev libxrandr-dev
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
@@ -35,8 +35,18 @@ jobs:
         run: sh linux/appimage.sh build/bloodymirror build/BloodyMirror-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with: { name: BloodyMirror-x86_64.AppImage, path: build/BloodyMirror-x86_64.AppImage, if-no-files-found: error }
+  x11:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: BloodyMirror-x86_64.AppImage, path: build }
+      - run: sudo apt-get update -qq && sudo apt-get install -yqq --no-install-recommends xvfb imagemagick python3-tk python3-pil python3-cryptography fonts-dejavu-core mesa-vulkan-drivers dbus-x11 libpipewire-0.3-0t64 libharfbuzz0b libfontconfig1 libwayland-client0 libxkbcommon0 libxcb-randr0 libxrandr2 libxfixes3
       - name: Try it on X11
         run: |
+          chmod +x build/*.AppImage
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/run"; mkdir -m 700 "$XDG_RUNTIME_DIR"; unset WAYLAND_DISPLAY; export XDG_SESSION_TYPE=x11
           timeout 200 xvfb-run -a -s "-screen 0 1280x720x24" dbus-run-session -- /usr/bin/python3 linux/test.py build/BloodyMirror-x86_64.AppImage build/x11 x11
       - uses: actions/upload-artifact@v4

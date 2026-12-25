@@ -100,7 +100,10 @@ int bm_start(const char *arg) {
         setsid();
         if (fork()) _exit(0);
         int null = open("/dev/null", O_RDWR);
-        if (null >= 0) { dup2(null, 0); if (!getenv("BLOODYMIRROR_LOG")) { dup2(null, 1); dup2(null, 2); } }
+        const char *log = getenv("BLOODYMIRROR_LOG");
+        int to = log && *log ? open(log, O_WRONLY | O_CREAT | O_APPEND, 0600) : null;
+        if (null >= 0) dup2(null, 0);
+        if (to >= 0) { dup2(to, 1); dup2(to, 2); }
         execl(image, image, arg, (char *)NULL);
         _exit(127);
     }

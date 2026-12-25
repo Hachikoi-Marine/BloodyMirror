@@ -13,7 +13,7 @@ from peer import H, M, ell, frame, stretch, x25519
 program, out, kind = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve(), sys.argv[3]
 NAME, PASSWORD, PORT = "Test Room", "correct horse battery", 47655
 out.mkdir(parents=True, exist_ok=True)
-env = {**os.environ, "XDG_CONFIG_HOME": str(out / "config"), "BLOODYMIRROR_TEST": "ci", "BLOODYMIRROR_LOG": "1"}
+env = {**os.environ, "XDG_CONFIG_HOME": str(out / "config"), "BLOODYMIRROR_TEST": "ci", "BLOODYMIRROR_LOG": str(out / "sharing.txt")}
 (out / "config").mkdir(exist_ok=True)
 def ok(t): print("ok  ", t, flush=True)
 def run(*a, text=None): return subprocess.run([program, *a], env=env, input=text, capture_output=True, text=True, timeout=30)
