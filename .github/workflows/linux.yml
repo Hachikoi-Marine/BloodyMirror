@@ -25,6 +25,10 @@ jobs:
           get wgpu.zip 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
           get appimagetool ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           get runtime 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          mkdir licenses
+          get licenses/wgpu-LICENSE-APACHE a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9 https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/LICENSE.APACHE
+          get licenses/wgpu-LICENSE-MIT c7fea58d1cfe49634cd92e54fc10a9d871f4b275321a4cd8c09e449122caaeb4 https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/LICENSE.MIT
+          echo "WGPU_LICENSES=$PWD/licenses" >> "$GITHUB_ENV"
           chmod +x appimagetool; mkdir blood wgpu; tar xzf blood.tar.gz -C blood; unzip -q wgpu.zip -d wgpu
           sudo cp -r wgpu/include/. /usr/local/include/; sudo cp wgpu/lib/libwgpu_native.so /usr/local/lib/; sudo ldconfig
           find /usr/local/include -name 'w*gpu*.h'; dirname "$(find "$PWD/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"

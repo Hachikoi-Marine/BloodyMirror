@@ -5,6 +5,8 @@ set -u
 cd "$(dirname "$0")/.."
 mkdir -p "$2"
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/run-$(id -u)} XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 QT_QPA_PLATFORM=wayland
+# Plasma normally logs to the system journal, and checks who asks against installed programs.
+export QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="kwin*.debug=true;xdp*.debug=true;*kpipewire*.debug=true" KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_COMPOSE=O2
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 pipewire > "$2/pipewire.txt" 2>&1 &
 sleep 1; wireplumber > "$2/wireplumber.txt" 2>&1 &

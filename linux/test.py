@@ -99,7 +99,7 @@ try:
     run("--join", NAME, f"127.0.0.1:{PORT}", text=PASSWORD + "\n"); d = Device(server); assert not d.refused; ok("the right one gets in")
     end = time.time() + 40; info = json.loads(d.want(1)[1:])
     while not info["screens"]:
-        assert time.time() < end, run("--status").stderr
+        assert time.time() < end and "refused" not in (said := run("--status").stderr), said
         info = json.loads(d.want(1)[1:])
     ok(f"it offers {info}"); d.send(b"\x18" + b"a test")
     m = d.want(2); assert paint(m), "the first picture has holes"; d.send(b"\x0a" + m[1:5]); settle(d)

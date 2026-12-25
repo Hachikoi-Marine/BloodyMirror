@@ -13,6 +13,9 @@ done
 patchelf --set-rpath '$ORIGIN/../lib' $dir/usr/bin/bloodymirror
 for n in $(patchelf --print-needed $dir/usr/bin/bloodymirror); do case $n in */*) patchelf --replace-needed "$n" "$(basename "$n")" $dir/usr/bin/bloodymirror ;; esac; done
 echo "taken from the desktop: $(patchelf --print-needed $dir/usr/bin/bloodymirror | tr '\n' ' ')"
+cp /usr/share/doc/libturbojpeg/copyright $dir/usr/share/licenses/libturbojpeg.txt
+cp /usr/share/doc/libxtst6/copyright $dir/usr/share/licenses/libXtst.txt
+[ -z "${WGPU_LICENSES:-}" ] || cp "$WGPU_LICENSES"/*LICENSE* $dir/usr/share/licenses/
 cp LICENSE THIRD-PARTY-NOTICES.md $dir/usr/share/licenses/
 cp art/icon.png $dir/bloodymirror.png
 cat > $dir/bloodymirror.desktop <<D

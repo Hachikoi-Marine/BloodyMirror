@@ -14,6 +14,18 @@ Download `BloodyMirror-Setup.exe` from the [latest release](https://github.com/H
 
 Whoever sits at a watched PC gets a notification and sees who is watching. The tray menu has **Stop sharing this screen**.
 
+## Linux
+
+`BloodyMirror-x86_64.AppImage` lets a Linux PC be seen and controlled from your main PC or a browser. The main PC itself has to run Windows for now; to look at other PCs from Linux, use the web app.
+
+1. Make it executable (`chmod +x BloodyMirror-x86_64.AppImage`) and open it.
+2. Enter the name and password from the main PC and click **Connect**. If it isn't found by itself, type the main PC's address too.
+3. On Wayland your desktop asks which screens to share. Pick them and allow remote control. The desktop decides whether it asks again next time.
+
+It works on Wayland desktops that offer screen sharing with remote control, such as KDE Plasma and GNOME, and on X11. It keeps running after you close the window, until you log out or click **Disconnect**. Without a window: `--join NAME [ADDRESS]`, `--status` and `--stop`.
+
+Linux has no lock for saved passwords that every desktop shares, so the key made from the password is in `~/.config/bloodymirror/settings.json`, readable only by your account.
+
 ## Good to know
 
 - **Away from home:** the other PC has to be able to reach the main PC. Forward TCP port 47600 on the main PC's router to the main PC, then enter your public address on the other PC. **Let them in** only opens the firewall for your local network, so for this you also have to set the BloodyMirror rule's remote address to **Any** in Windows Firewall. A VPN is safer.
@@ -40,6 +52,8 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 
 `python tools/tunnel-test.py --exe BloodyMirror-Setup.exe --out <new folder>` runs two copies on this PC and checks login, pictures, control and the limits on guessing.
 
+`linux/build.sh` and `linux/appimage.sh` make the Linux version. `.github/workflows/linux.yml` shows what they need, and tries the result on X11 and on KDE Plasma.
+
 | File | What it does |
 |---|---|
 | `app/about.blood` | name, version, publisher and release address |
@@ -51,6 +65,7 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 | `app/share.blood`, `app/screen.c` | taking pictures of the screen, mouse and keyboard |
 | `app/view.blood` | the window that shows the other PC |
 | `web/index.html` | the web app; its crypto has to match `app/secure.blood` |
+| `linux/` | the Linux version: its own window, screen capture and input; the login and sharing code comes from `app/` |
 | `app/engine.blood` | the background copy and tray icon; starts the hub and sharing copies |
 | `app/install.blood`, `app/shortcut.c` | installing, removing |
 | `app/update.blood`, `app/download.c` | finding and installing new releases |

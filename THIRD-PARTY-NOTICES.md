@@ -572,3 +572,13 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ```
+
+## In the Linux AppImage
+
+The AppImage also holds these libraries, unchanged. Their licenses are inside it, in `usr/share/licenses`:
+
+- [wgpu-native](https://github.com/gfx-rs/wgpu-native) 29.0.1.1: MIT or Apache 2.0
+- [libjpeg-turbo](https://libjpeg-turbo.org): IJG, BSD 3-Clause and zlib. This software is based in part on the work of the Independent JPEG Group.
+- [libXtst](https://gitlab.freedesktop.org/xorg/lib/libxtst): MIT and X11
+
+It starts with the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime): MIT.
