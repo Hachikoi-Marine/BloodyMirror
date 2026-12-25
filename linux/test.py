@@ -128,7 +128,15 @@ try:
     except (AssertionError, ConnectionError, OSError): pass
     time.sleep(1); assert "Not connected" in run("--status").stderr; ok("it stops when told to")
     window = subprocess.Popen([program], env=env, stderr=open(out / "window.txt", "w")); procs.append(window); time.sleep(6)
-    assert window.poll() is None, (out / "window.txt").read_text(); ok("the window opens and stays open")
+    if window.poll() is not None:
+        print("the window went away with", window.returncode, (out / "window.txt").read_text())
+        if kind == "kde":
+            subprocess.run([program, "--appimage-extract"], cwd=out, env=env, stdout=subprocess.DEVNULL)
+            for more in ({}, {"WAYLAND_DEBUG": "client"}, {"WAYLAND_DISPLAY": "", "DISPLAY": env.get("DISPLAY", ":0")}):
+                g = subprocess.run(["gdb", "-batch", "-ex", "run", "-ex", "bt", out / "squashfs-root/usr/bin/bloodymirror"], env={**env, **more}, capture_output=True, text=True, timeout=60)
+                print("----", list(more)); print("\n".join((g.stdout + g.stderr).splitlines()[-45:]))
+        raise AssertionError("no window")
+    ok("the window opens and stays open")
     if kind == "x11": subprocess.run(["import", "-window", "root", out / "window.png"], check=True)
     print("all good")
 finally:

@@ -73,7 +73,7 @@ jobs:
         run: |
           chmod +x build/*.AppImage; mkdir -p build/kde
           cat > build/in-arch.sh <<'S'
-          pacman -Syu --noconfirm --needed kwin xdg-desktop-portal xdg-desktop-portal-kde pipewire wireplumber wev python-pillow python-cryptography mesa vulkan-swrast glib2 ttf-dejavu harfbuzz fontconfig libxtst > /dev/null
+          pacman -Syu --noconfirm --needed kwin xdg-desktop-portal xdg-desktop-portal-kde pipewire wireplumber wev python-pillow python-cryptography mesa vulkan-swrast glib2 ttf-dejavu harfbuzz fontconfig libxtst gdb > /dev/null
           useradd -m tester; chown -R tester build
           su tester -c 'export APPIMAGE_EXTRACT_AND_RUN=1; timeout 240 dbus-run-session -- sh linux/kde-test.sh build/BloodyMirror-x86_64.AppImage build/kde'
           S
