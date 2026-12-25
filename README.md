@@ -16,7 +16,7 @@ Whoever sits at a watched PC gets a notification and sees who is watching. The t
 
 ## Linux
 
-`BloodyMirror-x86_64.AppImage` lets a Linux PC be seen and controlled from your main PC or a browser. The main PC itself has to run Windows for now; to look at other PCs from Linux, use the web app.
+[`BloodyMirror-x86_64.AppImage`](https://github.com/Hachikoi-Marine/BloodyMirror/releases/latest) lets a Linux PC be seen and controlled from your main PC or a browser. The main PC itself has to run Windows for now; to look at other PCs from Linux, use the web app.
 
 1. Make it executable (`chmod +x BloodyMirror-x86_64.AppImage`) and open it.
 2. Enter the name and password from the main PC and click **Connect**. If it isn't found by itself, type the main PC's address too.
@@ -34,7 +34,7 @@ Linux has no lock for saved passwords that every desktop shares, so the key made
 - One viewer per PC. A second one takes over from the first.
 - No sound, clipboard or file transfer.
 - It never starts with Windows. After a restart, open BloodyMirror on that PC before you can reach it.
-- **Updates:** BloodyMirror asks GitHub for the newest release every hour and when you open its window. Nothing is installed until you click **Update**. Keep both PCs on the same version.
+- **Updates:** BloodyMirror asks GitHub for the newest release every hour and when you open its window. Nothing is installed until you click **Update**. Keep both PCs on the same version. The Linux version doesn't update itself: download the new AppImage.
 
 ## Security
 
@@ -74,7 +74,7 @@ Linux has no lock for saved passwords that every desktop shares, so the key made
 ## Release
 
 1. Raise `VERSION` in `app/about.blood`, then build and test.
-2. Publish a GitHub release tagged like `v0.1.0`, with `BloodyMirror-Setup.exe` attached under exactly that name.
+2. Publish a GitHub release tagged like `v0.1.0`, with `BloodyMirror-Setup.exe` attached under exactly that name, and the `BloodyMirror-x86_64.AppImage` that GitHub built and tested from the same commit.
 
 ## License
 
